@@ -457,7 +457,12 @@ export function ContentEditorShell({
     // preview once any pending changes are saved.
     const previewTab = window.open('', '_blank');
     if (hasChangesRef.current) await handleSave(true, undefined, { background: true });
-    const url = `/api/cms/preview?id=${encodeURIComponent(id)}`;
+    // Previews on vionsys.com need API preview tokens, which do not exist yet: open the CMS's own
+    // preview page instead.
+    const url =
+      contentType === 'blog'
+        ? `/blogs/${encodeURIComponent(id)}/preview`
+        : `/case-studies/${encodeURIComponent(id)}/preview`;
     if (previewTab) previewTab.location.href = url;
     else window.open(url, '_blank');
   };

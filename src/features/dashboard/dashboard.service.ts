@@ -1,4 +1,5 @@
-import { prisma } from '@/lib/prisma';
+import { listBlogs } from '@/lib/backend/blogs';
+import { listCaseStudies } from '@/lib/backend/caseStudies';
 
 export type ContentKind = 'blog' | 'case-study';
 
@@ -42,6 +43,9 @@ export interface DashboardData {
   activity: ActivityItem[];
 }
 
+const DRAFT_LIMIT = 6;
+const PUBLISHED_LIMIT = 5;
+
 const isBlank = (value: string | null | undefined) => !value || value.trim() === '';
 
 /**
@@ -72,161 +76,53 @@ function getMissing(input: {
   return missing;
 }
 
-// --- Activity log -----------------------------------------------------------
+const authorName = (author: unknown) =>
+  author && typeof author === 'object' ? ((author as { name?: string }).name ?? null) : null;
 
-const ENTITY_LABELS: Record<string, string> = {
-  BLOG: 'blog post',
-  CASE_STUDY: 'case study',
-  CATEGORY: 'category',
-  MEDIA: 'media file',
-};
-
-const VERB_LABELS: Record<string, string> = {
-  CREATE: 'created',
-  UPDATE: 'edited',
-  DELETE: 'deleted',
-  PUBLISH: 'published',
-  ARCHIVE: 'archived',
-};
-
-/** Turns `BLOG_UPDATE` + `Updated blog post: "Title" (uuid)` into a readable sentence. */
-function describeLog(action: string, details: string | null) {
-  const verbKey = action.split('_').pop() ?? '';
-  const entityKey = action.slice(0, Math.max(action.length - verbKey.length - 1, 0));
-
-  const verb = VERB_LABELS[verbKey] ?? action.toLowerCase().replace(/_/g, ' ');
-  const entity = ENTITY_LABELS[entityKey] ?? null;
-  const title = details?.match(/"(.+)"/)?.[1] ?? null;
-  const id = details?.match(/\(([0-9a-f-]{36})\)/i)?.[1] ?? null;
-
-  let href: string | null = null;
-  if (id && verbKey !== 'DELETE') {
-    if (entityKey === 'BLOG') href = `/blogs/${id}/edit`;
-    if (entityKey === 'CASE_STUDY') href = `/case-studies/${id}/edit`;
-  }
-
-  return { verb, entity, title, href };
-}
-
-// --- Main query ---------------------------------------------------------------
-
-const DRAFT_LIMIT = 6;
-const PUBLISHED_LIMIT = 5;
-const ACTIVITY_LIMIT = 8;
-/** Raw log rows to read so that, after folding autosave repeats, ~8 entries remain. */
-const ACTIVITY_SCAN = 80;
-
+/**
+ * Built from the backend's blog and case-study lists. The API has no activity-log endpoint yet,
+ * so the activity feed is empty.
+ */
 export async function getDashboardData(): Promise<DashboardData> {
-  const [
-    blogStatusCounts,
-    caseStudyTotal,
-    caseStudyPublished,
-    blogDrafts,
-    caseStudyDrafts,
-    publishedBlogs,
-    publishedCaseStudies,
-    logs,
-  ] = await Promise.all([
-    prisma.blogPost.groupBy({ by: ['status'], _count: { _all: true } }),
-    prisma.caseStudy.count(),
-    prisma.caseStudy.count({ where: { publishedAt: { not: null } } }),
-    prisma.blogPost.findMany({
-      where: { status: 'DRAFT' },
-      orderBy: { updatedAt: 'desc' },
-      take: DRAFT_LIMIT,
-      select: {
-        id: true,
-        title: true,
-        slug: true,
-        updatedAt: true,
-        featuredImage: true,
-        featuredImageAlt: true,
-        author: { select: { name: true } },
-        seoMeta: { select: { title: true, description: true } },
-      },
-    }),
-    prisma.caseStudy.findMany({
-      where: { publishedAt: null },
-      orderBy: { updatedAt: 'desc' },
-      take: DRAFT_LIMIT,
-      select: {
-        id: true,
-        title: true,
-        slug: true,
-        updatedAt: true,
-        clientName: true,
-        heroImage: true,
-        heroImageAlt: true,
-        author: { select: { name: true } },
-        seoMeta: { select: { title: true, description: true } },
-        _count: { select: { resultStats: true } },
-      },
-    }),
-    prisma.blogPost.findMany({
-      where: { status: 'PUBLISHED' },
-      orderBy: { publishedAt: 'desc' },
-      take: PUBLISHED_LIMIT,
-      select: { id: true, title: true, slug: true, publishedAt: true, updatedAt: true },
-    }),
-    prisma.caseStudy.findMany({
-      where: { publishedAt: { not: null } },
-      orderBy: { publishedAt: 'desc' },
-      take: PUBLISHED_LIMIT,
-      select: { id: true, title: true, slug: true, publishedAt: true },
-    }),
-    prisma.activityLog.findMany({
-      orderBy: { createdAt: 'desc' },
-      take: ACTIVITY_SCAN,
-      select: {
-        id: true,
-        action: true,
-        details: true,
-        createdAt: true,
-        userId: true,
-        user: { select: { name: true } },
-      },
-    }),
-  ]);
+  const [blogs, caseStudies] = await Promise.all([listBlogs(), listCaseStudies()]);
+  const blogCount = (status: string) => blogs.filter((b) => b.status === status).length;
 
-  const blogCount = (status: string) =>
-    blogStatusCounts.find((row) => row.status === status)?._count._all ?? 0;
-
-  const blogDraftCount = blogCount('DRAFT');
-  const caseStudyDraftCount = caseStudyTotal - caseStudyPublished;
+  const draftBlogs = blogs.filter((b) => b.status === 'DRAFT');
+  const draftCaseStudies = caseStudies.filter((c) => c.status === 'DRAFT');
 
   const drafts: DraftItem[] = [
-    ...blogDrafts.map((b) => ({
+    ...draftBlogs.map((b) => ({
       id: b.id,
       kind: 'blog' as const,
       title: b.title,
-      updatedAt: b.updatedAt,
-      authorName: b.author?.name ?? null,
+      updatedAt: new Date(b.updatedAt),
+      authorName: authorName(b.author),
       missing: getMissing({
         kind: 'blog',
         title: b.title,
         slug: b.slug,
-        seoTitle: b.seoMeta?.title,
-        seoDescription: b.seoMeta?.description,
+        seoTitle: b.seo?.title,
+        seoDescription: b.seo?.description,
         image: b.featuredImage,
         imageAlt: b.featuredImageAlt,
       }),
     })),
-    ...caseStudyDrafts.map((c) => ({
+    ...draftCaseStudies.map((c) => ({
       id: c.id,
       kind: 'case-study' as const,
       title: c.title,
-      updatedAt: c.updatedAt,
-      authorName: c.author?.name ?? null,
+      updatedAt: new Date(c.updatedAt),
+      authorName: authorName(c.author),
       missing: getMissing({
         kind: 'case-study',
         title: c.title,
         slug: c.slug,
-        seoTitle: c.seoMeta?.title,
-        seoDescription: c.seoMeta?.description,
+        seoTitle: c.seo?.title,
+        seoDescription: c.seo?.description,
         image: c.heroImage,
         imageAlt: c.heroImageAlt,
         clientName: c.clientName,
-        resultStats: c._count.resultStats,
+        resultStats: c.resultStats?.length ?? 0,
       }),
     })),
   ]
@@ -234,55 +130,30 @@ export async function getDashboardData(): Promise<DashboardData> {
     .slice(0, DRAFT_LIMIT);
 
   const recentlyPublished: PublishedItem[] = [
-    ...publishedBlogs.map((b) => ({
-      id: b.id,
-      kind: 'blog' as const,
-      title: b.title,
-      slug: b.slug,
-      publishedAt: b.publishedAt ?? b.updatedAt,
-    })),
-    ...publishedCaseStudies.map((c) => ({
-      id: c.id,
-      kind: 'case-study' as const,
-      title: c.title,
-      slug: c.slug,
-      publishedAt: c.publishedAt as Date,
-    })),
+    ...blogs
+      .filter((b) => b.status === 'PUBLISHED')
+      .map((b) => ({ id: b.id, kind: 'blog' as const, title: b.title, slug: b.slug, publishedAt: new Date(b.publishedAt ?? b.updatedAt) })),
+    ...caseStudies
+      .filter((c) => c.status === 'PUBLISHED')
+      .map((c) => ({ id: c.id, kind: 'case-study' as const, title: c.title, slug: c.slug, publishedAt: new Date(c.publishedAt ?? c.updatedAt) })),
   ]
     .sort((a, b) => b.publishedAt.getTime() - a.publishedAt.getTime())
     .slice(0, PUBLISHED_LIMIT);
 
-  // Fold consecutive identical entries (autosave writes an UPDATE every 30 s).
-  const activity: ActivityItem[] = [];
-  let previousKey = '';
-  for (const log of logs) {
-    const key = `${log.userId}|${log.action}|${log.details ?? ''}`;
-    if (key === previousKey && activity.length > 0) {
-      activity[activity.length - 1].repeat += 1;
-      continue;
-    }
-    if (activity.length === ACTIVITY_LIMIT) break;
-    previousKey = key;
-    activity.push({
-      id: log.id,
-      userName: log.user?.name ?? 'Someone',
-      createdAt: log.createdAt,
-      repeat: 1,
-      ...describeLog(log.action, log.details),
-    });
-  }
-
   return {
     blogs: {
       published: blogCount('PUBLISHED'),
-      drafts: blogDraftCount,
+      drafts: draftBlogs.length,
       scheduled: blogCount('SCHEDULED'),
       archived: blogCount('ARCHIVED'),
     },
-    caseStudies: { published: caseStudyPublished, drafts: caseStudyDraftCount },
+    caseStudies: {
+      published: caseStudies.filter((c) => c.status === 'PUBLISHED').length,
+      drafts: draftCaseStudies.length,
+    },
     drafts,
-    draftTotal: blogDraftCount + caseStudyDraftCount,
+    draftTotal: draftBlogs.length + draftCaseStudies.length,
     recentlyPublished,
-    activity,
+    activity: [],
   };
 }

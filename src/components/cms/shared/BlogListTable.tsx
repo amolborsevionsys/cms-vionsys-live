@@ -54,7 +54,8 @@ export function BlogListTable({ posts, initialStatus }: BlogListTableProps) {
       editHref: `/blogs/${post.id}/edit`,
       view: isLive
         ? { href: getBlogLiveUrl(post.slug), label: 'View on vionsys.com', external: true }
-        : { href: `/api/cms/preview?id=${post.id}`, label: 'Preview on vionsys.com', external: true },
+        : // Website previews need API preview tokens (not available yet); the CMS preview page works.
+          { href: `/blogs/${post.id}/preview`, label: 'Preview', external: true },
       category,
       author,
       updatedAt: post.updatedAt,

@@ -17,6 +17,8 @@ export interface CaseStudyListItem {
   slug: string;
   clientName: string;
   industry: string;
+  /** DRAFT, PUBLISHED or ARCHIVED from the API; older data without it falls back to publishedAt. */
+  status?: string;
   publishedAt: string | Date | null;
   updatedAt: string | Date;
   metricCount: number;
@@ -65,17 +67,18 @@ interface CaseStudyListTableProps {
 
 export function CaseStudyListTable({ caseStudies, initialStatus }: CaseStudyListTableProps) {
   const rows: CaseStudyRow[] = caseStudies.map((cs) => {
-    // Case studies have no status column: published = has a publishedAt date.
-    const isLive = cs.publishedAt != null;
+    const status = (cs.status ?? (cs.publishedAt != null ? 'PUBLISHED' : 'DRAFT')) as ContentStatus;
+    const isLive = status === 'PUBLISHED';
     return {
       id: cs.id,
       title: cs.title,
-      status: isLive ? 'PUBLISHED' : 'DRAFT',
+      status,
       searchText: `${cs.title} ${cs.slug} ${cs.clientName} ${cs.industry}`.toLowerCase(),
       editHref: `/case-studies/${cs.id}/edit`,
       view: isLive
         ? { href: getCaseStudyLiveUrl(cs.slug), label: 'View on vionsys.com', external: true }
-        : { href: `/api/cms/preview?id=${cs.id}`, label: 'Preview on vionsys.com', external: true },
+        : // Website previews need API preview tokens (not available yet); the CMS preview page works.
+          { href: `/case-studies/${cs.id}/preview`, label: 'Preview', external: true },
       clientName: cs.clientName,
       industry: cs.industry,
       metricCount: cs.metricCount,

@@ -1,11 +1,13 @@
 import React from 'react';
 import { notFound } from 'next/navigation';
-import { prisma } from '@/lib/prisma';
 import { requireAuthPage } from '@/features/auth/require-auth';
 import { ContentEditorShell } from '@/components/cms/editor/ContentEditorShell';
+import { CmsShell } from '@/components/cms/layout/CmsShell';
+import { CmsNotice, apiErrorMessage } from '@/components/cms/shared/CmsNotice';
 import { SERVICES_LIST } from '@/config/taxonomy';
-import { BlogMapper } from '@/features/blogs/blog.mapper';
-import { Category } from '@prisma/client';
+import { BackendError } from '@/lib/backend/client';
+import { CATEGORY_OPTIONS } from '@/lib/backend/categories';
+import { getBlog, toEditorData } from '@/lib/backend/blogs';
 
 interface EditBlogPageProps {
   params: Promise<{ id: string }>;
@@ -15,35 +17,27 @@ export default async function EditBlogPage({ params }: EditBlogPageProps) {
   await requireAuthPage();
   const { id } = await params;
 
-  // Retrieve post details with relations
-  const blog = await prisma.blogPost.findUnique({
-    where: { id },
-    include: {
-      author: true,
-      category: true,
-      tags: true,
-      seoMeta: true,
-      aeoGeoMeta: true,
-      schemaSettings: true,
-      versions: { orderBy: { createdAt: 'desc' } }
-    }
-  });
-
-  if (!blog) {
-    notFound();
+  let blog;
+  try {
+    blog = await getBlog(id);
+  } catch (error) {
+    if (error instanceof BackendError && (error.status === 404 || error.status === 400)) notFound();
+    return (
+      <CmsShell>
+        <CmsNotice tone="error" title="This blog post could not be loaded" message={apiErrorMessage(error)} />
+      </CmsShell>
+    );
   }
-
-  const categories = await prisma.category.findMany();
-  const initialData = BlogMapper.toAdminJson(blog);
 
   return (
     <ContentEditorShell
       id={id}
-      initialData={initialData}
+      initialData={toEditorData(blog)}
       contentType="blog"
-      categories={categories.map((c: Category) => ({ id: c.id, name: c.name }))}
+      categories={CATEGORY_OPTIONS}
       services={SERVICES_LIST}
     />
   );
 }
+
 export const dynamic = 'force-dynamic';

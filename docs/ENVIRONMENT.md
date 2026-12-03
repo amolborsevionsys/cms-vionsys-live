@@ -1,87 +1,91 @@
-# Vionsys CMS: Environment Variables Configuration
+# Vionsys CMS frontend: environment and setup
 
-This file outlines the configuration variables needed in a local `.env` file to run the CMS.
+This app is **frontend only**. It has no database, no S3 access and no secrets of its own. Every read
+and write goes through the Vionsys backend API (`cms-vionsys`, Express + MongoDB), which also handles
+login, roles, media storage and validation.
 
-Create a `.env` file at the root of the `cms` folder:
-
-```bash
-# Database connections URL (MongoDB — must match prisma/schema.prisma)
-DATABASE_URL="mongodb://localhost:27017/vionsys_cms"
-
-# Session JWT authentication secret key
-JWT_SECRET="vionsys-cms-jwt-super-secret-key-2026"
-
-# Frontend website domains for URL previews & webhooks
-VIONSYS_FRONTEND_BASE_URL="https://www.vionsys.com"
-CMS_BASE_URL="https://cms-vionsys-live.vercel.app"
-
-# Revalidation Webhook secrets
-FRONTEND_REVALIDATE_URL="https://www.vionsys.com/api/revalidate/cms"
-FRONTEND_REVALIDATE_SECRET="vionsys-cms-revalidate-secret-2026"
-
-# AWS S3 (media uploads) — required for /api/cms/upload
-REGION="ap-south-1"
-BUCKET="vionsys-wms"
-ACCESS_KEY_ID=""
-SECRET_ACCESS_KEY=""
+```
+Browser ─► CMS (Next.js) ─► /api/cms/* route handlers ─► backend API (BACKEND_API_URL)
+                 └─ server-rendered pages ──────────────►
 ```
 
-## Environment diagnostics
+The browser never talks to the backend directly. After login, the backend's access and refresh tokens
+are kept in httpOnly cookies on the CMS domain; `src/proxy.ts` renews the access token shortly before
+it expires.
 
-While logged in, open:
-
-`GET /api/cms/env-check`
-
-Shows which variables are configured, their source (`env` / `default` / `missing`), and masked values for secrets.
-
-In local development only, append `?reveal=1` to see full raw values.
-
-## Vercel deployment
-
-Use this repository root as the Vercel project root (the folder that contains `package.json`, `next.config.ts`, and `src/app/`).
-
-| Setting | Value |
-|--------|--------|
-| Git repository | `pawanvionsys/cms-vionsys-live` (or this repo mirrored to your org) |
-| Production branch | `main` |
-| **Root Directory** | **Leave empty** — do not set `src`, `docs`, or `cms` |
-| Build command | `npm run build` (runs Prisma generate, `db push`, then `next build`) |
-
-If the build fails with **“Couldn't find any `pages` or `app` directory”**, the Root Directory is almost always wrong: Vercel is building a subfolder that is not the Next.js app. Clear **Root Directory** in **Project Settings → General** and redeploy.
-
-Required Vercel environment variables (Production and Preview): `DATABASE_URL`, `JWT_SECRET`, `REGION`, `BUCKET`, `ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, plus revalidation URLs/secrets as needed.
-
-## Running Locally
-
-1. Set up MongoDB and configure `DATABASE_URL`. For Atlas, use a `mongodb+srv://...` connection string.
-2. Generate Prisma Client bindings:
-   ```bash
-   npx prisma generate
-   ```
-3. Push the database models:
-   ```bash
-   npx prisma db push
-   ```
-4. Start Next.js development server:
-   ```bash
-   npm run dev
-   ```
-5. Open your browser and navigate to `http://localhost:3000`. You can log in using:
-   - Email: `admin@vionsys.com`
-   - Password: `admin123`
-   (The login route will auto-create this account on first login attempt if it doesn't exist).
-
-## AI document import and Ask AI (Google Gemini)
-
-Used by the case-study builder's **AI** tab: import a PDF or DOCX into the template, and ask questions answered only from that case study's uploaded documents.
+## Variables
 
 | Variable | Required | Purpose |
 |---|---|---|
-| `GEMINI_API_KEY` | for AI features | Server-only key from [AI Studio](https://aistudio.google.com/apikey). New keys start with `AQ.` (Google's "Auth key" format since mid-2026); older keys start with `AIza`. Both work. Use **Copy key** on the key's details page: the full key is 53 characters, and the list view shows a shortened version. |
-| `GEMINI_MODEL` | | Generation model. Default `gemini-3.5-flash-lite` |
-| `GEMINI_EMBEDDING_MODEL` | | Embedding model for search. Default `gemini-embedding-001` (768 dimensions stored) |
-| `GEMINI_PROVIDER` | | Leave unset for AI Studio keys. Set `vertex` only to use a Google Cloud Vertex AI key (enable the "Agent Platform" API in that project; billed via Google Cloud) |
+| `BACKEND_API_URL` | yes | Backend API base including `/api/v1`. Local: `http://localhost:5000/api/v1`. Production: the backend's Vercel URL or `https://api.vionsys.com/api/v1` |
+| `VIONSYS_FRONTEND_BASE_URL` | | The website, for "View on vionsys.com" links. Default `https://www.vionsys.com` |
+| `CMS_BASE_URL` | | This CMS's own URL. Default `https://cms.vionsys.com` |
 
-> On the AI Studio **free tier**, Google may use submitted content to improve its products. The upload screen warns editors not to upload confidential client documents. Use a paid (billing-enabled) key, or Vertex AI, for confidential material.
+Variables from the old full-stack CMS (`DATABASE_URL`, `JWT_SECRET`, `REGION`, `BUCKET`,
+`ACCESS_KEY_ID`, `SECRET_ACCESS_KEY`, `FRONTEND_REVALIDATE_*`, `GEMINI_*`) are no longer read.
+Remove them from `.env` and from the Vercel project. If any of those values were ever shared or committed,
+rotate them.
 
-Limits: files up to 4 MB (Vercel's request-body limit); PDFs are sent to Gemini as files, DOCX as converted HTML. Original files are **not** stored. Only their extracted text is kept for search, because the media bucket serves public URLs.
+## Running locally
+
+1. Start the backend API (`cms-vionsys`, `npm run dev`, port 5000) with a database that has a user.
+   Create the first admin there with `npm run seed:admin`.
+2. In this folder: `npm install`, set `BACKEND_API_URL` in `.env`, then `npm run dev`.
+3. Open `http://localhost:3001` and sign in with a backend account.
+
+The backend must allow this origin only for its own browser calls; the CMS calls the backend from its
+server, so the backend's `CORS_ORIGIN` does not need the CMS address.
+
+## Vercel deployment
+
+Deploy this frontend as its **own Vercel project**. Keep the old full-stack CMS deployment running until
+the website reads blogs, case studies, redirects and the sitemap from the backend API instead of the
+old CMS (`CMS_API_URL` on the website): this app no longer serves `/api/v1/public/*`.
+
+| Setting | Value |
+|---|---|
+| Root Directory | empty (the folder with `package.json` and `src/app/`) |
+| Build command | `npm run build` |
+| Environment variables | `BACKEND_API_URL` (Production and Preview) |
+
+The login session relies on cookies set by this app on its own domain, so it works on `*.vercel.app`
+as well as on a custom domain.
+
+## What is wired to the backend
+
+| Area | Status |
+|---|---|
+| Login, logout, session renewal | Backend `/auth/*` |
+| Dashboard | Built from `/blogs` and `/case-studies` (no activity log yet) |
+| Blog posts: list, create, edit, delete, preview page | Backend `/blogs` |
+| Case studies: list, create, edit (builder), delete, preview page | Backend `/case-studies` |
+| Media library: list, upload, delete; images in the editor | Backend `/media` (permanent URLs once the backend has `AWS_S3_PUBLIC_BUCKET`) |
+| Users (read-only list, admins) | Backend `/users` |
+| Sitemap view | Built from `/blogs` and `/case-studies` |
+
+## Not available yet (needs backend endpoints or fields)
+
+Each of these pages or actions shows a notice, or answers `501 NOT_AVAILABLE`:
+
+- **Case-study layout and template**: the API has no `templateId` or `layout` field. The builder
+  still works, but a saved case study reopens with the classic template and its default layout, and
+  the website (which renders `layout` when present) gets none. Highest priority.
+- **Categories and tags** management (`/categories`); blog posts use the fixed list in `config/taxonomy.ts`
+- **Redirects** management (`/redirects`); slug changes already create redirects automatically
+- **API keys** (`/api-keys`)
+- **Previews on vionsys.com** for drafts (preview tokens)
+- **Version history** for posts
+- **AI assistant, document import, source files** (blogs and case studies)
+- **Media folders, alt text and captions**
+- **Activity log** on the dashboard
+- Blog fields the API does not store yet: canonical URL, Open Graph title/description/image,
+  AEO "people also ask", semantic summary, stats sources, author credibility, reviewed by, and custom
+  JSON-LD. The editor still shows them, but they are not saved.
+- Case-study fields the API does not store yet: Open Graph description and image, AEO "people also
+  ask" and stats sources.
+
+## Switching the website to the backend
+
+The backend's public case-study endpoints (`/public/case-studies`) require the shared key in
+`x-vionsys-cms-key`, the header the website already sends with its `CMS_API_KEY`. When the website's
+`CMS_API_URL` moves to the backend, its `CMS_API_KEY` must equal the backend's `SITE_API_KEY`.

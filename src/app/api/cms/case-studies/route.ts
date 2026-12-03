@@ -1,50 +1,25 @@
 import { NextRequest } from 'next/server';
-import { CaseStudyService } from '../../../../features/case-studies/case-study.service';
-import { requireAuth, authorizeUser } from '../../../../features/auth/rbac';
 import { ApiResponse } from '../../../../lib/api-response';
+import { createCaseStudy, listCaseStudies, toEditorData, toListItem } from '../../../../lib/backend/caseStudies';
+import { routeError } from '../../../../lib/backend/route';
 
-export async function GET(request: NextRequest) {
+/** Case-study list and create, passed to the backend API (it checks roles and validates). */
+export async function GET() {
   try {
-    await requireAuth();
-    
-    const searchParams = request.nextUrl.searchParams;
-    const industry = searchParams.get('industry') || undefined;
-    const approvalStatus = searchParams.get('approvalStatus') || undefined;
-    const engagementType = searchParams.get('engagementType') || undefined;
-    const search = searchParams.get('search') || undefined;
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '10');
-
-    const result = await CaseStudyService.listCaseStudies({
-      industry,
-      approvalStatus,
-      engagementType,
-      search,
-      page,
-      limit
-    });
-
-    return ApiResponse.success(result.items, {
-      total: result.total,
-      page: result.page,
-      limit: result.limit
-    });
-  } catch (err: any) {
-    console.error('API case-studies list error:', err);
-    return ApiResponse.error(err.code || 'LIST_FAILED', err.message, err.details, err.status || 400);
+    const caseStudies = await listCaseStudies();
+    return ApiResponse.success(caseStudies.map(toListItem), { total: caseStudies.length });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await authorizeUser('content:create');
-    const body = await request.json();
-
-    const result = await CaseStudyService.createCaseStudy(session.userId, body);
-    return ApiResponse.success(result, null, 212);
-  } catch (err: any) {
-    console.error('API case-study create error:', err);
-    return ApiResponse.error(err.code || 'CREATE_FAILED', err.message, err.details, err.status || 400);
+    const caseStudy = await createCaseStudy(await request.json());
+    return ApiResponse.success(toEditorData(caseStudy), null, 201);
+  } catch (error) {
+    return routeError(error);
   }
 }
+
 export const dynamic = 'force-dynamic';

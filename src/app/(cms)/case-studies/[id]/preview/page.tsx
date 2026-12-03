@@ -1,7 +1,8 @@
 import React from 'react';
-import { prisma } from '@/lib/prisma';
 import { notFound } from 'next/navigation';
 import { requireAuthPage } from '@/features/auth/require-auth';
+import { BackendError } from '@/lib/backend/client';
+import { getCaseStudy, toPreviewData } from '@/lib/backend/caseStudies';
 import Link from 'next/link';
 import { CaseStudyLayoutRenderer } from '@/components/case-study-layout/CaseStudyLayoutRenderer';
 import { resolveLayout } from '@/features/case-studies/layout/layout.utils';
@@ -15,28 +16,12 @@ export default async function CaseStudyPreviewPage({ params }: CaseStudyPreviewP
   await requireAuthPage();
   const { id } = await params;
 
-  const cs = await prisma.caseStudy.findUnique({
-    where: { id },
-    include: {
-      author: true,
-      resultStats: true,
-      processSteps: {
-        orderBy: { position: 'asc' }
-      },
-      mediaGallery: {
-        orderBy: { position: 'asc' }
-      },
-      faqs: {
-        orderBy: { position: 'asc' }
-      },
-      seoMeta: true,
-      aeoGeoMeta: true,
-      schemaSettings: true
-    }
-  });
-
-  if (!cs) {
-    notFound();
+  let cs;
+  try {
+    cs = toPreviewData(await getCaseStudy(id));
+  } catch (error) {
+    if (error instanceof BackendError && (error.status === 404 || error.status === 400)) notFound();
+    throw error;
   }
 
   return (

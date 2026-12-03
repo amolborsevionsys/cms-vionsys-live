@@ -1,50 +1,25 @@
 import { NextRequest } from 'next/server';
-import { BlogService } from '../../../../features/blogs/blog.service';
-import { requireAuth, authorizeUser } from '../../../../features/auth/rbac';
 import { ApiResponse } from '../../../../lib/api-response';
+import { createBlog, listBlogs, toEditorData, toListItem } from '../../../../lib/backend/blogs';
+import { routeError } from '../../../../lib/backend/route';
 
-export async function GET(request: NextRequest) {
+/** Blog list and create, passed to the backend API (it checks roles and validates). */
+export async function GET() {
   try {
-    await requireAuth();
-    
-    const searchParams = request.nextUrl.searchParams;
-    const status = searchParams.get('status') || undefined;
-    const categoryId = searchParams.get('categoryId') || undefined;
-    const authorId = searchParams.get('authorId') || undefined;
-    const search = searchParams.get('search') || undefined;
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '10');
-
-    const result = await BlogService.listBlogs({
-      status,
-      categoryId,
-      authorId,
-      search,
-      page,
-      limit
-    });
-
-    return ApiResponse.success(result.items, {
-      total: result.total,
-      page: result.page,
-      limit: result.limit
-    });
-  } catch (err: any) {
-    console.error('API blogs list error:', err);
-    return ApiResponse.error(err.code || 'LIST_FAILED', err.message, err.details, err.status || 400);
+    const blogs = await listBlogs();
+    return ApiResponse.success(blogs.map(toListItem), { total: blogs.length });
+  } catch (error) {
+    return routeError(error);
   }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const session = await authorizeUser('content:create');
-    const body = await request.json();
-
-    const result = await BlogService.createBlog(session.userId, body);
-    return ApiResponse.success(result, null, 212);
-  } catch (err: any) {
-    console.error('API blog create error:', err);
-    return ApiResponse.error(err.code || 'CREATE_FAILED', err.message, err.details, err.status || 400);
+    const blog = await createBlog(await request.json());
+    return ApiResponse.success(toEditorData(blog), null, 201);
+  } catch (error) {
+    return routeError(error);
   }
 }
+
 export const dynamic = 'force-dynamic';

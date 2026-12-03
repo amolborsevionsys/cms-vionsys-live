@@ -1,7 +1,8 @@
 import React from 'react';
-import { prisma } from '@/lib/prisma';
 import { notFound } from 'next/navigation';
 import { requireAuthPage } from '@/features/auth/require-auth';
+import { BackendError } from '@/lib/backend/client';
+import { getBlog, toPreviewData } from '@/lib/backend/blogs';
 import Link from 'next/link';
 import { ArrowLeft, User, Calendar, BookOpen, Tag, Eye, Info, Sparkles, Award } from 'lucide-react';
 
@@ -13,20 +14,12 @@ export default async function BlogPreviewPage({ params }: BlogPreviewPageProps) 
   await requireAuthPage();
   const { id } = await params;
 
-  const blog = await prisma.blogPost.findUnique({
-    where: { id },
-    include: {
-      author: true,
-      category: true,
-      tags: true,
-      seoMeta: true,
-      aeoGeoMeta: true,
-      schemaSettings: true
-    }
-  });
-
-  if (!blog) {
-    notFound();
+  let blog;
+  try {
+    blog = toPreviewData(await getBlog(id));
+  } catch (error) {
+    if (error instanceof BackendError && (error.status === 404 || error.status === 400)) notFound();
+    throw error;
   }
 
   return (

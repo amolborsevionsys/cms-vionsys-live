@@ -1,38 +1,23 @@
 import { NextRequest } from 'next/server';
-import { MediaService } from '../../../../../features/media/media.service';
-import { authorizeUser } from '../../../../../features/auth/rbac';
 import { ApiResponse } from '../../../../../lib/api-response';
+import { deleteMedia } from '../../../../../lib/backend/media';
+import { notAvailable, routeError } from '../../../../../lib/backend/route';
 
-export async function PUT(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    await authorizeUser('media:upload');
-    const { id } = await params;
-    const body = await request.json();
+type Context = { params: Promise<{ id: string }> };
 
-    const result = await MediaService.updateAsset(id, body);
-    return ApiResponse.success(result);
-  } catch (err: any) {
-    console.error('API media update error:', err);
-    return ApiResponse.error(err.code || 'UPDATE_FAILED', err.message, err.details, err.status || 400);
-  }
+/** Alt text and captions: the API has no update endpoint for media yet. */
+export async function PUT() {
+  return notAvailable('Editing media details (alt text, caption)');
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
+/** Admins delete any file, editors only their own (enforced by the API). */
+export async function DELETE(_request: NextRequest, { params }: Context) {
   try {
-    await authorizeUser('media:delete');
-    const { id } = await params;
-
-    await MediaService.deleteAsset(id);
+    await deleteMedia((await params).id);
     return ApiResponse.success({ message: 'Media asset deleted successfully.' });
-  } catch (err: any) {
-    console.error('API media delete error:', err);
-    return ApiResponse.error(err.code || 'DELETE_FAILED', err.message, err.details, err.status || 400);
+  } catch (error) {
+    return routeError(error);
   }
 }
+
 export const dynamic = 'force-dynamic';
