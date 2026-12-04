@@ -1,1 +1,1 @@
-export { default } from '@/components/cms/layout/CmsPageLoading';
+export { default } from '@/components/cms/layout/CmsItemLoading';
