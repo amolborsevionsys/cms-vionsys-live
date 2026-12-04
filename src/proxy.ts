@@ -3,20 +3,21 @@ import type { NextRequest } from 'next/server';
 import {
   ACCESS_COOKIE,
   REFRESH_COOKIE,
-  callAuth,
   clearedSessionCookies,
   needsRefresh,
   sessionCookies,
   type SessionCookie,
 } from './lib/backend/session';
+import { isDefinitiveRefusal, refreshSession } from './lib/backend/refresh-queue';
 
 /**
  * Session gate for the CMS (Next 16 proxy, Node.js runtime).
  *  - Signed-out visitors go to /login (pages) or get a 401 (/api/cms routes).
  *  - Shortly before the backend access token expires, it is renewed with the refresh token and the new
  *    cookies are passed both to the page being rendered and back to the browser.
- *  - Link prefetches never renew: the backend rotates refresh tokens and treats a reused one as theft,
- *    so parallel renewals would sign the user out.
+ *  - Link prefetches never renew, and requests renewing at the same moment share one renewal
+ *    (lib/backend/refresh-queue.ts): the backend rotates refresh tokens and treats a reused one as theft,
+ *    revoking every session, so parallel renewals used to sign the user out.
  */
 
 const isPrefetch = (request: NextRequest) =>
@@ -52,9 +53,20 @@ export async function proxy(request: NextRequest) {
 
   let renewed: SessionCookie[] | null = null;
   if (refresh && !isLoginPage && !isPrefetch(request) && needsRefresh(access)) {
-    const result = await callAuth('/auth/refresh', { refreshToken: refresh });
+    // Shared with every other request renewing the same token right now (see refresh-queue.ts).
+    const result = await refreshSession(refresh);
     if (result.ok) renewed = sessionCookies(result.answer.user, result.answer.tokens);
-    else if (!access) return signedOut(request, isApi);
+    else if (!access) {
+      // Sign out only when the backend refused the token. A network or server hiccup keeps the session:
+      // API calls get a 503 the browser queue retries, and pages render (their data calls show the error).
+      if (isDefinitiveRefusal(result.status)) return signedOut(request, isApi);
+      if (isApi) {
+        return NextResponse.json(
+          { success: false, error: { code: 'SESSION_RENEWAL_FAILED', message: 'Could not renew your session just now. Retrying…' } },
+          { status: 503 }
+        );
+      }
+    }
   }
 
   const isSignedIn = Boolean(renewed || access || refresh);

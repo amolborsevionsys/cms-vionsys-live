@@ -24,6 +24,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { RichTextEditor } from './RichTextEditor';
 import { EditorSidebar } from './EditorSidebar';
+import { AiFillButton, type FillMode } from './AiFillButton';
+import { buildPageText } from '@/features/ai/page-content';
+import type { FillRequest, FillResult } from '@/features/ai/fill-metadata';
 import { ContentIntelligenceBar } from './ContentIntelligenceBar';
 import { StatusBadge } from '../shared/StatusBadge';
 import { CaseStudyBuilder } from '../case-study-builder/CaseStudyBuilder';
@@ -358,6 +361,79 @@ export function ContentEditorShell({
     setSchema(prev => ({ ...prev, [field]: value }));
     hasChangesRef.current = true;
     setSaveStatus('unsaved');
+  };
+
+  // "Fill with AI": the Doc, SEO, AEO and Schema fields, written from the content on the page (read live,
+  // so unsaved edits count). The page content itself is never changed here.
+  const buildFillRequest = (): FillRequest => {
+    const c = docDataRef.current;
+    return {
+      contentType,
+      title: c.docData.title,
+      slug: c.docData.slug,
+      content: buildPageText({ contentType, doc: c.docData, bodyHtml: c.contentHtml }),
+      services,
+      categories: contentType === 'blog' ? categories : [],
+    };
+  };
+
+  const applyAiFill = (r: FillResult, mode: FillMode): number => {
+    const c = docDataRef.current;
+    let changed = 0;
+    const blank = (v: unknown) =>
+      v == null || (typeof v === 'string' ? !v.trim() : Array.isArray(v) ? v.length === 0 : false);
+    // "empty" keeps anything already written; "all" replaces it. An empty suggestion never clears a field.
+    const take = <T,>(current: T, next: T): T => {
+      if (blank(next) || (mode === 'empty' && !blank(current))) return current;
+      if (JSON.stringify(current) === JSON.stringify(next)) return current;
+      changed++;
+      return next;
+    };
+
+    const doc = {
+      excerpt: take(c.docData.excerpt, r.excerpt),
+      tags: take(c.docData.tags, r.tags),
+      serviceIds: take(c.docData.serviceIds, r.serviceIds ?? []),
+      ...(contentType === 'blog' ? { categoryId: take(c.docData.categoryId, r.categoryId || null) } : {}),
+    };
+    const nextSeo = {
+      ...c.seo,
+      title: take(c.seo.title, r.seoTitle),
+      description: take(c.seo.description, r.seoDescription),
+      focusKeyword: take(c.seo.focusKeyword, r.focusKeyword),
+      secondaryKeywords: take(c.seo.secondaryKeywords, r.secondaryKeywords),
+      ogTitle: take(c.seo.ogTitle, r.ogTitle),
+      ogDescription: take(c.seo.ogDescription, r.ogDescription),
+    };
+    const nextAeo = {
+      ...c.aeoGeo,
+      directAnswerPrompt: take(c.aeoGeo.directAnswerPrompt, r.directAnswerPrompt),
+      snippetCandidate: take(c.aeoGeo.snippetCandidate, r.snippetCandidate),
+      semanticSummary: take(c.aeoGeo.semanticSummary, r.semanticSummary),
+      keyTakeaways: take(c.aeoGeo.keyTakeaways, r.keyTakeaways),
+      peopleAlsoAsk: take(c.aeoGeo.peopleAlsoAsk, r.peopleAlsoAsk),
+    };
+    // The schema type always has a value; in "empty" mode only the untouched default is replaced.
+    const defaultType = contentType === 'blog' ? 'BlogPosting' : 'CaseStudy/WebPage';
+    let schemaType = c.schema.type;
+    if (r.schemaType && r.schemaType !== c.schema.type && (mode === 'all' || c.schema.type === defaultType)) {
+      schemaType = r.schemaType;
+      changed++;
+    }
+    if (!changed) return 0;
+
+    recordHistory();
+    setDocData(prev => {
+      const next = { ...prev, ...doc };
+      docDataRef.current = { ...docDataRef.current, docData: next };
+      return next;
+    });
+    setSeo(nextSeo);
+    setAeoGeo(nextAeo);
+    setSchema(prev => ({ ...prev, type: schemaType }));
+    hasChangesRef.current = true;
+    setSaveStatus('unsaved');
+    return changed;
   };
 
   // --- SAVE OPERATION ---
@@ -813,6 +889,7 @@ export function ContentEditorShell({
           onImageSelected={id ? persistHeroImage : undefined}
           isSaving={isSaving}
           isPublishing={isPublishing}
+          aiFill={<AiFillButton buildRequest={buildFillRequest} onApply={applyAiFill} />}
           aiPanel={
             contentType === 'blog' ? (
               <AiPanel

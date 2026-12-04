@@ -10,21 +10,22 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  Check,
   Copy,
   GripVertical,
   Keyboard,
   Minus,
+  MoreHorizontal,
   Plus,
   Redo2,
   Shrink,
   Trash2,
   Undo2,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { isBoundBlock, type Block, type BlockType, type RowStyle, type TemplateId } from '@/features/case-studies/layout/layout.types';
-import { TEMPLATES, createBlock } from '@/features/case-studies/layout/layout.utils';
+import { isBoundBlock, type Block, type BlockType, type HeadingData, type RowStyle, type TemplateId } from '@/features/case-studies/layout/layout.types';
+import { TEMPLATES } from '@/features/case-studies/layout/layout.utils';
 import {
   CANVAS_COLS,
   CANVAS_GAP,
@@ -48,6 +49,8 @@ import { LayoutBlock, rowContainerClass, type CaseStudyRenderData } from '@/comp
 import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { BLOCK_META } from './block-meta';
 import { BoundBlockEditor, FreeBlockEditor, type BoundEditorContext } from './BlockEditors';
+import { RichTextEditor } from '../editor/RichTextEditor';
+import { blockForTool, type ToolSpec } from './text-presets';
 import { Toolbox } from './Toolbox';
 import { ImportReviewDialog } from './import/ImportReviewDialog';
 import { answerToTextBlock, type ImportSectionId } from './import/apply-import';
@@ -67,7 +70,6 @@ const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
 const toolButton = `inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
 const barButton = `inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
-const smallSelect ='w-full cursor-pointer rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700';
 
 /** Elements inside a block that must not start a drag (buttons). */
 const NO_DRAG = 'cs-no-drag';
@@ -96,7 +98,7 @@ export interface CaseStudyBuilderProps {
 /**
  * Case-study page canvas. Blocks sit on a 12-column grid: drag them anywhere, resize them from any
  * side, and they snap to the grid and float up so the page has no holes. A block is never shorter
- * than its content. The selected block is edited in the panel on the right.
+ * than its content. Click a block to edit it right there; its options are in the bar above it.
  */
 export function CaseStudyBuilder({
   layout,
@@ -568,6 +570,7 @@ export function CaseStudyBuilder({
                                     key={history.version}
                                     item={item}
                                     ctx={ctx}
+                                    zoom={zoom}
                                     onChange={(data) => updateLayout((prev) => updateItemBlockData(prev, item.id, data))}
                                   />
                                 )
@@ -703,6 +706,8 @@ function CanvasBlock({
   onDuplicate,
   onRemove,
   onMeasure,
+  menu,
+  editor,
 }: {
   item: CanvasItem;
   preview: CaseStudyRenderData;
@@ -713,6 +718,10 @@ function CanvasBlock({
   onDuplicate: () => void;
   onRemove: () => void;
   onMeasure: (id: string, px: number) => void;
+  /** Floating options menu, shown while the block is open. */
+  menu?: React.ReactNode;
+  /** The block's content in editable form, shown in place of the preview while the block is open. */
+  editor?: React.ReactNode;
 }) {
   const contentRef = useRef<HTMLDivElement>(null);
   const meta = BLOCK_META[item.block.type];
@@ -738,60 +747,63 @@ function CanvasBlock({
 
   return (
     <div
-      role="button"
-      tabIndex={0}
-      aria-label={`${meta.label} block. Drag to move, drag an edge to resize, Enter to edit.`}
-      aria-pressed={isSelected}
-      onClick={onSelect}
+      role={isSelected ? 'group' : 'button'}
+      tabIndex={isSelected ? undefined : 0}
+      aria-label={isSelected ? `${meta.label} block, editing` : `${meta.label} block. Drag to move, drag an edge to resize, Enter to edit.`}
+      onClick={isSelected ? undefined : onSelect}
       onKeyDown={(e) => {
+        // Only keys on the block itself: Enter and Space inside its editor are typing.
+        if (isSelected || e.target !== e.currentTarget) return;
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           onSelect();
         }
       }}
-      className={`group relative h-full cursor-grab rounded-lg bg-white outline-none transition-shadow active:cursor-grabbing ${
-        isSelected ? 'ring-2 ring-brand-500' : 'ring-1 ring-slate-200 hover:ring-slate-300 focus-visible:ring-2 focus-visible:ring-brand-400'
+      className={`group relative h-full rounded-lg bg-white outline-none transition-shadow ${
+        isSelected
+          ? 'ring-2 ring-brand-500'
+          : 'cursor-grab ring-1 ring-slate-200 hover:ring-slate-300 focus-visible:ring-2 focus-visible:ring-brand-400 active:cursor-grabbing'
       }`}
     >
-      {/* Label and actions, shown on hover or when selected */}
-      <div
-        className={`pointer-events-none absolute inset-x-1 -top-3 z-10 flex items-center gap-1 transition-opacity ${
-          isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
-        }`}
-      >
-        <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[11px] text-white">
-          <GripVertical className="h-3 w-3" aria-hidden />
-          <Icon className="h-3 w-3" aria-hidden />
-          {meta.label}
-        </span>
-        <span className="ml-auto flex gap-0.5 rounded-md bg-white/95 shadow-sm ring-1 ring-slate-200">
-          {!bound && (
+      {menu}
+
+      {/* Label and quick actions on hover (the open block has its full menu instead) */}
+      {!isSelected && (
+        <div className="pointer-events-none absolute inset-x-1 -top-3 z-10 flex items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[11px] text-white">
+            <GripVertical className="h-3 w-3" aria-hidden />
+            <Icon className="h-3 w-3" aria-hidden />
+            {meta.label}
+          </span>
+          <span className="ml-auto flex gap-0.5 rounded-md bg-white/95 shadow-sm ring-1 ring-slate-200">
+            {!bound && (
+              <button
+                type="button"
+                aria-label={`Duplicate ${meta.label}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onDuplicate();
+                }}
+                className={`${NO_DRAG} pointer-events-auto ${toolButton}`}
+              >
+                <Copy className="h-3.5 w-3.5" aria-hidden />
+              </button>
+            )}
             <button
               type="button"
-              aria-label={`Duplicate ${meta.label}`}
+              aria-label={bound ? `Remove ${meta.label} from page` : `Delete ${meta.label}`}
+              title={bound ? 'Removes it from the page. The content is kept and the section can be added back.' : 'Delete block'}
               onClick={(e) => {
                 e.stopPropagation();
-                onDuplicate();
+                onRemove();
               }}
-              className={`${NO_DRAG} pointer-events-auto ${toolButton}`}
+              className={`${NO_DRAG} pointer-events-auto ${toolButton} hover:bg-rose-50 hover:text-rose-700`}
             >
-              <Copy className="h-3.5 w-3.5" aria-hidden />
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
             </button>
-          )}
-          <button
-            type="button"
-            aria-label={bound ? `Remove ${meta.label} from page` : `Delete ${meta.label}`}
-            title={bound ? 'Removes it from the page. The content is kept and the section can be added back.' : 'Delete block'}
-            onClick={(e) => {
-              e.stopPropagation();
-              onRemove();
-            }}
-            className={`${NO_DRAG} pointer-events-auto ${toolButton} hover:bg-rose-50 hover:text-rose-700`}
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </span>
-      </div>
+          </span>
+        </div>
+      )}
 
       {liveWidth !== null && (
         <span className="pointer-events-none absolute right-2 top-2 z-20 rounded-md bg-brand-600 px-2 py-0.5 text-xs tabular-nums text-white shadow">
@@ -799,9 +811,12 @@ function CanvasBlock({
         </span>
       )}
 
-      <div className={`h-full overflow-hidden rounded-lg ${rowContainerClass(item.style)}`}>
-        <div ref={contentRef} className="pointer-events-none">
-          {empty ? (
+      {/* Not clipped while open: the text editor's formatting bar can reach past the block's edge. */}
+      <div className={`h-full rounded-lg ${isSelected ? '' : 'overflow-hidden'} ${rowContainerClass(item.style)}`}>
+        <div ref={contentRef} className={isSelected ? `${NO_DRAG} cursor-auto` : 'pointer-events-none'}>
+          {isSelected ? (
+            editor
+          ) : empty ? (
             <p className="flex items-center gap-2 p-3 text-xs text-slate-400">
               <Plus className="h-3.5 w-3.5" aria-hidden />
               {meta.description}. Click to add content.
@@ -815,206 +830,324 @@ function CanvasBlock({
   );
 }
 
-// --- Settings panel for the selected block ------------------------------------------------------
+// --- Editing on the page ------------------------------------------------------------------------
+
+/**
+ * The open block's content, edited where it sits. Text, headings and the challenge / approach sections
+ * are typed straight onto the page (select text for the formatting bar, type / to insert); the
+ * structured sections show their fields inside the block.
+ */
+function InlineEditor({
+  item,
+  ctx,
+  zoom,
+  onChange,
+}: {
+  item: CanvasItem;
+  ctx: BoundEditorContext;
+  zoom: number;
+  onChange: (data: unknown) => void;
+}) {
+  const block = item.block;
+  switch (block.type) {
+    case 'text':
+      return (
+        <RichTextEditor
+          bare
+          autoFocus
+          initialJson={block.data.json}
+          onChange={(html, json) => onChange({ html, json })}
+          placeholder="Write here. Type / for headings, lists, tables, images and more."
+        />
+      );
+    case 'heading':
+      return <HeadingInput data={block.data} onChange={onChange} />;
+    case 'challenge':
+      return (
+        <section>
+          <h2 className="mb-4 text-2xl text-slate-900">The challenge</h2>
+          <RichTextEditor bare autoFocus initialJson={ctx.challengeJson} onChange={ctx.onChallengeChange} placeholder="Describe the problem the client faced…" />
+        </section>
+      );
+    case 'approach':
+      return (
+        <section>
+          <h2 className="mb-4 text-2xl text-slate-900">Our approach</h2>
+          <RichTextEditor
+            bare
+            autoFocus
+            initialJson={ctx.doc.approachJson}
+            onChange={(html, json) => ctx.onApproachChange(html, json)}
+            placeholder="Explain how the problem was solved…"
+          />
+        </section>
+      );
+    default:
+      return (
+        // Fields are shown at screen size whatever the zoom (CSS zoom also scales the layout, so the form
+        // still fits the block); text above stays at page scale, as it will look on the website.
+        <div className="space-y-3 rounded-md bg-white p-3 text-left" style={{ zoom: 1 / zoom }}>
+          {isBoundBlock(block.type) ? (
+            <BoundBlockEditor type={block.type as Parameters<typeof BoundBlockEditor>[0]['type']} ctx={ctx} />
+          ) : (
+            <FreeBlockEditor block={block} onChange={onChange} />
+          )}
+        </div>
+      );
+  }
+}
+
+/** A heading typed on the page, at the size it will have on the website. */
+function HeadingInput({ data, onChange }: { data: HeadingData; onChange: (data: unknown) => void }) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+  // Grow with the text, like the heading itself.
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = '0px';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [data.text, data.level]);
+  return (
+    <textarea
+      ref={ref}
+      autoFocus
+      rows={1}
+      value={data.text}
+      aria-label="Heading text"
+      placeholder="Type a heading"
+      onFocus={(e) => {
+        const end = e.currentTarget.value.length;
+        e.currentTarget.setSelectionRange(end, end);
+      }}
+      // A heading is one line: Enter does not add a line break.
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.preventDefault();
+      }}
+      onChange={(e) => onChange({ ...data, text: e.target.value.replace(/[\r\n]+/g, ' ') })}
+      className={`block w-full resize-none overflow-hidden bg-transparent text-slate-900 outline-none placeholder:text-slate-300 ${
+        data.level === 3 ? 'text-xl' : 'text-2xl'
+      }`}
+    />
+  );
+}
+
+// --- Options menu over the open block ---------------------------------------------------------------
 
 const BACKGROUND_OPTIONS: { value: RowStyle['background']; label: string }[] = [
   { value: 'none', label: 'No background' },
   { value: 'muted', label: 'Light grey' },
   { value: 'brand', label: 'Light blue' },
 ];
-const WIDTH_PRESETS: { w: number; label: string; name: string }[] = [
-  { w: 12, label: 'Full', name: 'Full width' },
-  { w: 9, label: '3/4', name: 'Three quarters' },
-  { w: 8, label: '2/3', name: 'Two thirds' },
-  { w: 6, label: '1/2', name: 'Half' },
-  { w: 4, label: '1/3', name: 'One third' },
-  { w: 3, label: '1/4', name: 'One quarter' },
+const WIDTH_PRESETS: { w: number; label: string }[] = [
+  { w: 12, label: 'Full width' },
+  { w: 9, label: '3/4 width' },
+  { w: 8, label: '2/3 width' },
+  { w: 6, label: '1/2 width' },
+  { w: 4, label: '1/3 width' },
+  { w: 3, label: '1/4 width' },
 ];
-const PADDING_OPTIONS:{ value: RowStyle['padding']; label: string }[] = [
+const PADDING_OPTIONS: { value: RowStyle['padding']; label: string }[] = [
   { value: 'none', label: 'No spacing' },
   { value: 'sm', label: 'Small spacing' },
   { value: 'md', label: 'Medium spacing' },
   { value: 'lg', label: 'Large spacing' },
 ];
 
-function Inspector({
+const menuSelect = `${NO_DRAG} h-7 cursor-pointer rounded-md px-1 text-xs text-slate-700 hover:bg-slate-100 ${focusRing}`;
+const menuButton = `${NO_DRAG} ${toolButton}`;
+const menuDivider = <span aria-hidden className="mx-0.5 h-5 w-px shrink-0 bg-slate-200" />;
+
+/**
+ * Every option for the open block, in one bar just above it: width, order, heading level, background,
+ * spacing, height, duplicate and delete. Drawn at screen size whatever the zoom; drag the label to move
+ * the block.
+ */
+function BlockMenu({
   item,
-  ctx,
+  zoom,
   minH,
-  onClose,
-  onChange,
   onStyle,
-  onDuplicate,
-  onRemove,
+  onChange,
   onNudge,
   onMoveInOrder,
+  onDuplicate,
+  onRemove,
+  onClose,
 }: {
   item: CanvasItem;
-  ctx: BoundEditorContext;
+  zoom: number;
   minH: number;
-  onClose: () => void;
-  onChange: (data: unknown) => void;
   onStyle: (patch: Partial<RowStyle>) => void;
-  onDuplicate: () => void;
-  onRemove: () => void;
+  onChange: (data: unknown) => void;
   onNudge: (patch: (item: CanvasItem) => Partial<CanvasItem>) => void;
   onMoveInOrder: (dir: -1 | 1) => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  onClose: () => void;
 }) {
   const meta = BLOCK_META[item.block.type];
   const Icon = meta.icon;
   const bound = isBoundBlock(item.block.type);
   const style = item.style ?? { background: 'none', padding: 'none' };
+  // Blocks on the right open their menu leftwards so it stays on the page.
+  const alignRight = item.x + item.w > CANVAS_COLS - 4 && item.x > 0;
+  const widths = WIDTH_PRESETS.some((p) => p.w === item.w) ? WIDTH_PRESETS : [...WIDTH_PRESETS, { w: item.w, label: `${item.w}/12 width` }];
 
   return (
-    <aside aria-label={`${meta.label} settings`} className="flex w-96 shrink-0 flex-col border-l border-slate-200 bg-white">
-      <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2.5">
-        <Icon className="h-4 w-4 text-slate-500" aria-hidden />
-        <h2 className="text-sm text-slate-900">{meta.label}</h2>
-        <button type="button" aria-label="Close settings" onClick={onClose} className={`ml-auto ${toolButton}`}>
-          <X className="h-4 w-4" aria-hidden />
-        </button>
-      </div>
+    <div
+      role="toolbar"
+      aria-label={`${meta.label} options`}
+      onClick={(e) => e.stopPropagation()}
+      style={{ transform: `scale(${1 / zoom})`, transformOrigin: alignRight ? 'bottom right' : 'bottom left' }}
+      className={`absolute bottom-full z-30 mb-2 flex items-center gap-0.5 whitespace-nowrap rounded-lg border border-slate-200 bg-white p-1 shadow-lg ${
+        alignRight ? 'right-0' : 'left-0'
+      }`}
+    >
+      <span
+        title="Drag to move the block"
+        className="inline-flex h-7 cursor-grab items-center gap-1 rounded-md bg-slate-900/85 px-1.5 text-[11px] text-white active:cursor-grabbing"
+      >
+        <GripVertical className="h-3.5 w-3.5" aria-hidden />
+        <Icon className="h-3.5 w-3.5" aria-hidden />
+        {meta.label}
+      </span>
+      {menuDivider}
 
-      <div className="flex-1 space-y-5 overflow-y-auto p-3">
-        <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Content</h3>
-          {bound ? (
-            <BoundBlockEditor type={item.block.type as Parameters<typeof BoundBlockEditor>[0]['type']} ctx={ctx} />
-          ) : (
-            <FreeBlockEditor block={item.block} onChange={onChange} />
-          )}
-        </section>
-
-        <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Width</h3>
-          <div role="group" aria-label="Width" className="grid grid-cols-6 gap-1">
-            {WIDTH_PRESETS.map((p) => (
-              <button
-                key={p.w}
-                type="button"
-                aria-pressed={item.w === p.w}
-                title={`${p.name}: ${p.w} of ${CANVAS_COLS} columns`}
-                onClick={() => onNudge((it) => ({ w: p.w, x: Math.min(it.x, CANVAS_COLS - p.w) }))}
-                className={`flex cursor-pointer flex-col items-center gap-1 rounded-md border px-1 py-1.5 text-[11px] ${focusRing} ${
-                  item.w === p.w ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                <span aria-hidden className="flex h-2 w-full overflow-hidden rounded-sm bg-slate-200">
-                  <span className={item.w === p.w ? 'bg-brand-500' : 'bg-slate-400'} style={{ width: `${(p.w / CANVAS_COLS) * 100}%` }} />
-                </span>
-                {p.label}
-              </button>
-            ))}
-          </div>
-          <p className="text-[12px] text-slate-500">
-            {item.w} of {CANVAS_COLS} columns, from column {item.x + 1}. Or pull the block&apos;s side edges on the page.
-          </p>
-          <div className="grid grid-cols-2 gap-2">
-            <NudgeButton label="Narrower" icon={Minus} disabled={item.w <= CANVAS_MIN_W} onClick={() => onNudge((it) => ({ w: it.w - 1 }))} />
-            <NudgeButton
-              label="Wider"
-              icon={Plus}
-              disabled={item.x + item.w >= CANVAS_COLS}
-              onClick={() => onNudge((it) => ({ w: it.w + 1 }))}
-            />
-          </div>
-        </section>
-
-        <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Position</h3>
-          <div className="grid grid-cols-2 gap-2">
-            <NudgeButton label="Move up" icon={ArrowUp} onClick={() => onMoveInOrder(-1)} />
-            <NudgeButton label="Move down" icon={ArrowDown} onClick={() => onMoveInOrder(1)} />
-            <NudgeButton label="Move left" icon={ArrowLeft} disabled={item.x === 0} onClick={() => onNudge((it) => ({ x: it.x - 1 }))} />
-            <NudgeButton
-              label="Move right"
-              icon={ArrowRight}
-              disabled={item.x + item.w >= CANVAS_COLS}
-              onClick={() => onNudge((it) => ({ x: it.x + 1 }))}
-            />
-          </div>
-        </section>
-
-        <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Height</h3>
-          <p className="text-[12px] text-slate-500">Blocks are always tall enough for their content. Add space below it, or fit it again.</p>
-          <div className="grid grid-cols-3 gap-2">
-            <NudgeButton label="Shorter" icon={Minus} disabled={item.h <= minH} onClick={() => onNudge((it) => ({ h: Math.max(minH, it.h - 1) }))} />
-            <NudgeButton label="Taller" icon={Plus} onClick={() => onNudge((it) => ({ h: it.h + 1 }))} />
-            <NudgeButton label="Fit" icon={Shrink} disabled={item.h <= minH} onClick={() => onNudge(() => ({ h: minH }))} />
-          </div>
-        </section>
-
-        <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Box</h3>
-          <label className="block space-y-1">
-            <span className="text-[12px] text-slate-500">Background</span>
-            <select value={style.background} onChange={(e) => onStyle({ background: e.target.value as RowStyle['background'] })} className={smallSelect}>
-              {BACKGROUND_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="block space-y-1">
-            <span className="text-[12px] text-slate-500">Inner spacing</span>
-            <select value={style.padding} onChange={(e) => onStyle({ padding: e.target.value as RowStyle['padding'] })} className={smallSelect}>
-              {PADDING_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
-        </section>
-      </div>
-
-      <div className="flex gap-2 border-t border-slate-200 p-3">
-        {!bound && (
-          <button
-            type="button"
-            onClick={onDuplicate}
-            className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 ${focusRing}`}
+      {item.block.type === 'heading' && (
+        <>
+          <select
+            aria-label="Heading size"
+            value={item.block.data.level}
+            onChange={(e) => item.block.type === 'heading' && onChange({ ...item.block.data, level: Number(e.target.value) as 2 | 3 })}
+            className={menuSelect}
           >
-            <Copy className="h-3.5 w-3.5" aria-hidden />
-            Duplicate
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onRemove}
-          className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-rose-200 px-2 py-1.5 text-xs text-rose-700 hover:bg-rose-50 ${focusRing}`}
-        >
-          <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          {bound ? 'Remove from page' : 'Delete'}
+            <option value={2}>Heading 2</option>
+            <option value={3}>Heading 3</option>
+          </select>
+          {menuDivider}
+        </>
+      )}
+
+      <select
+        aria-label="Width"
+        value={item.w}
+        onChange={(e) => {
+          const w = Number(e.target.value);
+          onNudge((it) => ({ w, x: Math.min(it.x, CANVAS_COLS - w) }));
+        }}
+        className={menuSelect}
+      >
+        {widths.map((p) => (
+          <option key={p.w} value={p.w}>
+            {p.label}
+          </option>
+        ))}
+      </select>
+      <button type="button" aria-label="Move up" title="Move up (↑)" onClick={() => onMoveInOrder(-1)} className={menuButton}>
+        <ArrowUp className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      <button type="button" aria-label="Move down" title="Move down (↓)" onClick={() => onMoveInOrder(1)} className={menuButton}>
+        <ArrowDown className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      {menuDivider}
+
+      <select
+        aria-label="Background"
+        value={style.background}
+        onChange={(e) => onStyle({ background: e.target.value as RowStyle['background'] })}
+        className={menuSelect}
+      >
+        {BACKGROUND_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <select
+        aria-label="Inner spacing"
+        value={style.padding}
+        onChange={(e) => onStyle({ padding: e.target.value as RowStyle['padding'] })}
+        className={menuSelect}
+      >
+        {PADDING_OPTIONS.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+      <MoreOptions item={item} minH={minH} onNudge={onNudge} />
+      {menuDivider}
+
+      {!bound && (
+        <button type="button" aria-label="Duplicate" title="Duplicate (Ctrl+D)" onClick={onDuplicate} className={menuButton}>
+          <Copy className="h-3.5 w-3.5" aria-hidden />
         </button>
-      </div>
-    </aside>
+      )}
+      <button
+        type="button"
+        aria-label={bound ? 'Remove from page' : 'Delete'}
+        title={bound ? 'Remove from the page (the content is kept)' : 'Delete block'}
+        onClick={onRemove}
+        className={`${menuButton} hover:bg-rose-50 hover:text-rose-700`}
+      >
+        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      <button
+        type="button"
+        onClick={onClose}
+        title="Done (or click outside the block)"
+        className={`${NO_DRAG} inline-flex h-7 cursor-pointer items-center gap-1 rounded-md bg-brand-600 px-2 text-xs text-white hover:bg-brand-700 ${focusRing}`}
+      >
+        <Check className="h-3.5 w-3.5" aria-hidden />
+        Done
+      </button>
+    </div>
   );
 }
 
-function NudgeButton({
-  label,
-  icon: Icon,
-  disabled,
-  onClick,
+/** Less frequent options: move by a column, and the block's height. */
+function MoreOptions({
+  item,
+  minH,
+  onNudge,
 }: {
-  label: string;
-  icon: React.ComponentType<{ className?: string }>;
-  disabled?: boolean;
-  onClick: () => void;
+  item: CanvasItem;
+  minH: number;
+  onNudge: (patch: (item: CanvasItem) => Partial<CanvasItem>) => void;
 }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      if (ref.current?.open && !ref.current.contains(e.target as Node)) ref.current.open = false;
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, []);
+  const row = `${NO_DRAG} flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
   return (
-    <button
-      type="button"
-      disabled={disabled}
-      onClick={onClick}
-      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
-    >
-      <Icon className="h-3.5 w-3.5" aria-hidden />
-      {label}
-    </button>
+    <details ref={ref} className="relative">
+      <summary aria-label="More options" title="More options" className={`${menuButton} list-none [&::-webkit-details-marker]:hidden`}>
+        <MoreHorizontal className="h-4 w-4" aria-hidden />
+      </summary>
+      <div className="absolute left-0 top-9 z-40 w-48 rounded-lg border border-slate-200 bg-white p-1 shadow-lg">
+        <button type="button" className={row} disabled={item.x === 0} onClick={() => onNudge((it) => ({ x: it.x - 1 }))}>
+          <ArrowLeft className="h-3.5 w-3.5" aria-hidden /> Move left a column
+        </button>
+        <button type="button" className={row} disabled={item.x + item.w >= CANVAS_COLS} onClick={() => onNudge((it) => ({ x: it.x + 1 }))}>
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden /> Move right a column
+        </button>
+        <span aria-hidden className="my-1 block h-px bg-slate-100" />
+        <button type="button" className={row} onClick={() => onNudge((it) => ({ h: it.h + 1 }))}>
+          <Plus className="h-3.5 w-3.5" aria-hidden /> Add space below
+        </button>
+        <button type="button" className={row} disabled={item.h <= minH} onClick={() => onNudge((it) => ({ h: Math.max(minH, it.h - 1) }))}>
+          <Minus className="h-3.5 w-3.5" aria-hidden /> Less space below
+        </button>
+        <button type="button" className={row} disabled={item.h <= minH} onClick={() => onNudge(() => ({ h: minH }))}>
+          <Shrink className="h-3.5 w-3.5" aria-hidden /> Fit to content
+        </button>
+      </div>
+    </details>
   );
 }
 

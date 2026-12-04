@@ -43,6 +43,8 @@ interface EditorSidebarProps {
   isPublishing: boolean;
   /** Optional AI assistant panel; adds an "AI" tab when provided. */
   aiPanel?: React.ReactNode;
+  /** "Fill with AI" button, shown above the Doc, SEO, AEO and Schema tabs. */
+  aiFill?: React.ReactNode;
 }
 
 export type SidebarTab = 'doc' | 'seo' | 'aeo' | 'schema' | 'publish' | 'ai';
@@ -69,7 +71,8 @@ export function EditorSidebar({
   onImageSelected,
   isSaving,
   isPublishing,
-  aiPanel
+  aiPanel,
+  aiFill
 }: EditorSidebarProps) {
   const tabs: { id: SidebarTab; icon: LucideIcon; label: string; active: string; collapsed: string }[] = [
     { id: 'doc', icon: FileText, label: 'Doc', active: 'text-emerald-700 bg-emerald-50', collapsed: 'bg-emerald-50 text-emerald-600 border border-emerald-100' },
@@ -166,6 +169,10 @@ export function EditorSidebar({
         {/* Scrollable Form Panel Area (Visible only when expanded) */}
         {isOpen && (
           <div className="flex-1 overflow-y-auto p-5 scrollbar-thin">
+            {/* "Fill with AI" for the metadata tabs (it never touches the page itself) */}
+            {aiFill && (activeTab === 'doc' || activeTab === 'seo' || activeTab === 'aeo' || activeTab === 'schema') && (
+              <div className="mb-5">{aiFill}</div>
+            )}
             {activeTab !== 'ai' && (
             <AnimatePresence mode="wait">
               <motion.div

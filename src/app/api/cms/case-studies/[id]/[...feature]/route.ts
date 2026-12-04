@@ -1,8 +1,10 @@
-import { notAvailable } from '../../../../../../lib/backend/route';
+import { aiFeatureRoute } from '@/features/ai/feature-route';
 
-/** Case-study AI assistant ("ask"), document import and source files: no API endpoints yet. */
-const answer = () => notAvailable('The AI assistant, document import and source files');
+/** Case-study AI tab: document import (Gemini), source list and Ask AI. */
+const handle = aiFeatureRoute('case-study');
 
-export { answer as GET, answer as POST, answer as PUT, answer as DELETE };
+export { handle as GET, handle as POST, handle as PUT, handle as DELETE };
 
 export const dynamic = 'force-dynamic';
+// Reading a long document can take over a minute, with one retry.
+export const maxDuration = 300;
