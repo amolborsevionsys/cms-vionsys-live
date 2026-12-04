@@ -117,8 +117,13 @@ export function CaseStudyBuilder({
   const [isMoving, setIsMoving] = useState(false);
   /** Rows each block's content needs (measured); blocks cannot be resized smaller than this. */
   const [contentRows, setContentRows] = useState<Record<string, number>>({});
-  /** Block type being dragged from the toolbox (HTML drag events cannot read their data on dragover). */
-  const toolDrag = useRef<BlockType | null>(null);
+  /** Tool being dragged from the toolbox (HTML drag events cannot read their data on dragover). */
+  const toolDrag = useRef<ToolSpec | null>(null);
+  /**
+   * The selected block's height when editing started. Editing happens inside the block, and a form can be
+   * taller than the finished content, so the block grows while it is open and gets this height back after.
+   */
+  const editStart = useRef<{ id: string; h: number } | null>(null);
 
   /** Width of the block being resized, shown on it while the edge is pulled. */
   const [liveWidth, setLiveWidth] = useState<{ id: string; w: number } | null>(null);
@@ -168,8 +173,33 @@ export function CaseStudyBuilder({
     layout,
   };
 
-  const select = (id: string) => {
+  /** Opens a block for editing (or closes the open one), giving the block it leaves its own height back. */
+  const changeSelection = (id: string | null) => {
+    if (id === selectedId) return;
+    const left = editStart.current;
+    if (left) {
+      updateLayout(
+        (prev) => ({ ...prev, items: prev.items.map((it) => (it.id === left.id && left.h > 0 && it.h > left.h ? { ...it, h: left.h } : it)) }),
+        { silent: true }
+      );
+      // Forget the editing-size measurement; the finished content is measured again straight away.
+      setContentRows((prev) => {
+        if (!(left.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[left.id];
+        return next;
+      });
+    }
+    // -1: a block added just now is not in the layout yet; its height is filled in once it is.
+    editStart.current = id ? { id, h: layout.items.find((it) => it.id === id)?.h ?? -1 } : null;
     setSelectedId(id);
+  };
+  useEffect(() => {
+    if (selected && editStart.current?.id === selected.id && editStart.current.h < 0) editStart.current = { id: selected.id, h: selected.h };
+  });
+
+  const select = (id: string) => {
+    changeSelection(id);
     requestAnimationFrame(() => document.getElementById(`block-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   };
 
@@ -200,6 +230,11 @@ export function CaseStudyBuilder({
     setLiveWidth(null);
     updateLayout((prev) => applyPositions(prev, [...positions]));
   };
+  // A height the user sets on the open block is the one it keeps when editing ends.
+  const onResizeStop: EventCallback = (positions, old, item, ...rest) => {
+    if (item && editStart.current?.id === item.i) editStart.current = { id: item.i, h: item.h };
+    onUserChange(positions, old, item, ...rest);
+  };
   const onResize: EventCallback = (_positions, _old, item) => {
     if (item) setLiveWidth((prev) => (prev?.id === item.i && prev.w === item.w ? prev : { id: item.i, w: item.w }));
   };
@@ -217,19 +252,19 @@ export function CaseStudyBuilder({
 
   const canAdd = (type: BlockType) => !(isBoundBlock(type) && usedBound.has(type));
 
-  const addAtEnd = (type: BlockType) => {
-    if (!canAdd(type)) return;
-    const block = createBlock(type);
+  const addAtEnd = (tool: ToolSpec) => {
+    if (!canAdd(tool.type)) return;
+    const block = blockForTool(tool);
     updateLayout((prev) => addItem(prev, block));
     select(block.id);
   };
 
   const onDrop = (positions: Layout, item: LayoutItem | undefined) => {
-    const type = toolDrag.current;
+    const tool = toolDrag.current;
     toolDrag.current = null;
     setIsMoving(false);
-    if (!type || !item || !canAdd(type)) return;
-    const block = createBlock(type);
+    if (!tool || !item || !canAdd(tool.type)) return;
+    const block = blockForTool(tool);
     updateLayout((prev) => addItem(applyPositions(prev, [...positions]), block, { x: item.x, y: item.y, w: item.w, h: item.h }));
     select(block.id);
   };
@@ -239,12 +274,14 @@ export function CaseStudyBuilder({
     if (!isBoundBlock(item.block.type) && !isEmptyBlock(item.block, preview)) setPendingDelete(item.block);
     else {
       updateLayout((prev) => removeItem(prev, item.id));
-      if (selectedId === item.id) setSelectedId(null);
+      if (selectedId === item.id) changeSelection(null);
     }
   };
 
   const nudge = (patch: (item: CanvasItem) => Partial<CanvasItem>) => {
     if (!selected) return;
+    const change = patch(selected);
+    if (change.h !== undefined && editStart.current?.id === selected.id) editStart.current = { id: selected.id, h: change.h };
     updateLayout((prev) => ({ ...prev, items: prev.items.map((it) => (it.id === selected.id ? { ...it, ...patch(it) } : it)) }));
   };
 
@@ -295,7 +332,7 @@ export function CaseStudyBuilder({
     const { x, w } = selected;
     switch (e.key) {
       case 'Escape':
-        setSelectedId(null);
+        changeSelection(null);
         break;
       case 'Delete':
       case 'Backspace':
@@ -339,7 +376,7 @@ export function CaseStudyBuilder({
   const onPageClick = (e: React.MouseEvent) => {
     const target = e.target as HTMLElement;
     if (target === e.currentTarget || target.dataset.canvasBackground !== undefined || target.classList.contains('react-grid-layout'))
-      setSelectedId(null);
+      changeSelection(null);
   };
 
   const zoomPercent = Math.round(zoom * 100);
@@ -353,8 +390,8 @@ export function CaseStudyBuilder({
         usedBound={usedBound}
         selectedId={selectedId}
         onAddBlock={addAtEnd}
-        onToolDragStart={(type) => {
-          toolDrag.current = type;
+        onToolDragStart={(tool) => {
+          toolDrag.current = tool;
           setIsMoving(true);
         }}
         onToolDragEnd={() => {
@@ -474,7 +511,7 @@ export function CaseStudyBuilder({
                         enabled: true,
                         defaultItem: { w: 12, h: 4 },
                         onDragOver: (e) => {
-                          const type = toolDrag.current;
+                          const type = toolDrag.current?.type;
                           if (!type || !canAdd(type)) return false;
                           // react-grid-layout picks the drop cell from on-screen distances, which are scaled
                           // by the zoom; these offsets turn them back into page distances.
@@ -491,23 +528,54 @@ export function CaseStudyBuilder({
                       onResizeStart={() => setIsMoving(true)}
                       onResize={onResize}
                       onDragStop={onUserChange}
-                      onResizeStop={onUserChange}
+                      onResizeStop={onResizeStop}
                       onDrop={onDrop}
                     >
-                      {layout.items.map((item) => (
-                        <div key={item.id} id={`block-${item.id}`}>
-                          <CanvasBlock
-                            item={item}
-                            preview={preview}
-                            isSelected={selectedId === item.id}
-                            liveWidth={liveWidth?.id === item.id ? liveWidth.w : null}
-                            onSelect={() => setSelectedId(item.id)}
-                            onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
-                            onRemove={() => requestDelete(item)}
-                            onMeasure={onMeasure}
-                          />
-                        </div>
-                      ))}
+                      {layout.items.map((item) => {
+                        const isSelected = selectedId === item.id;
+                        return (
+                          // The open block sits above its neighbours so its menu and popups are not covered.
+                          <div key={item.id} id={`block-${item.id}`} className={isSelected ? 'z-20' : undefined}>
+                            <CanvasBlock
+                              item={item}
+                              preview={preview}
+                              isSelected={isSelected}
+                              liveWidth={liveWidth?.id === item.id ? liveWidth.w : null}
+                              onSelect={() => changeSelection(item.id)}
+                              onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
+                              onRemove={() => requestDelete(item)}
+                              onMeasure={onMeasure}
+                              menu={
+                                isSelected && (
+                                  <BlockMenu
+                                    item={item}
+                                    zoom={zoom}
+                                    minH={contentRows[item.id] ?? 1}
+                                    onStyle={(patch) => updateLayout((prev) => setItemStyle(prev, item.id, patch))}
+                                    onChange={(data) => updateLayout((prev) => updateItemBlockData(prev, item.id, data))}
+                                    onNudge={nudge}
+                                    onMoveInOrder={moveInOrder}
+                                    onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
+                                    onRemove={() => requestDelete(item)}
+                                    onClose={() => changeSelection(null)}
+                                  />
+                                )
+                              }
+                              editor={
+                                isSelected && (
+                                  <InlineEditor
+                                    // Remount after undo / redo so rich-text editors show the restored content.
+                                    key={history.version}
+                                    item={item}
+                                    ctx={ctx}
+                                    onChange={(data) => updateLayout((prev) => updateItemBlockData(prev, item.id, data))}
+                                  />
+                                )
+                              }
+                            />
+                          </div>
+                        );
+                      })}
                     </ReactGridLayout>
                   )}
 
@@ -525,23 +593,6 @@ export function CaseStudyBuilder({
         </div>
       </div>
 
-      {selected && (
-        <Inspector
-          // Remount after undo / redo so rich-text editors show the restored content.
-          key={`${selected.id}-${history.version}`}
-          item={selected}
-          ctx={ctx}
-          onClose={() => setSelectedId(null)}
-          onChange={(data) => updateLayout((prev) => updateItemBlockData(prev, selected.id, data))}
-          onStyle={(patch) => updateLayout((prev) => setItemStyle(prev, selected.id, patch))}
-          onDuplicate={() => updateLayout((prev) => duplicateItem(prev, selected.id))}
-          onRemove={() => requestDelete(selected)}
-          onNudge={nudge}
-          onMoveInOrder={moveInOrder}
-          minH={contentRows[selected.id] ?? 1}
-        />
-      )}
-
       {importReview && (
         <ImportReviewDialog
           fileName={importReview.source.fileName}
@@ -551,7 +602,7 @@ export function CaseStudyBuilder({
           onCancel={() => setImportReview(null)}
           onApply={(chosen, chosenTemplate) => {
             // Close the block editor first so rich-text editors re-open with the imported content.
-            setSelectedId(null);
+            changeSelection(null);
             onApplyImport(importReview.extraction, chosen, chosenTemplate);
             setImportReview(null);
           }}
@@ -566,7 +617,7 @@ export function CaseStudyBuilder({
         onConfirm={() => {
           if (pendingTemplate) onTemplateChange(pendingTemplate);
           setPendingTemplate(null);
-          setSelectedId(null);
+          changeSelection(null);
         }}
         onCancel={() => setPendingTemplate(null)}
       />
@@ -579,7 +630,7 @@ export function CaseStudyBuilder({
         onConfirm={() => {
           if (pendingDelete) {
             updateLayout((prev) => removeItem(prev, pendingDelete.id));
-            if (selectedId === pendingDelete.id) setSelectedId(null);
+            if (selectedId === pendingDelete.id) changeSelection(null);
           }
           setPendingDelete(null);
         }}

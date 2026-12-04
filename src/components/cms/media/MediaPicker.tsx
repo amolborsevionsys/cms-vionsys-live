@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { X, Image as ImageIcon } from 'lucide-react';
 import { MediaLibrary } from './MediaLibrary';
 
@@ -19,7 +20,9 @@ export function MediaPicker({
 }: MediaPickerProps) {
   if (!isOpen) return null;
 
-  return (
+  // Rendered into <body>: it can be opened from inside the zoomed case-study canvas, where a CSS
+  // transform would otherwise make "fixed" mean "fixed to the canvas" instead of to the window.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-6 bg-slate-900/40 backdrop-blur-xs">
       <div className="w-full max-w-5xl bg-white rounded-xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden h-[90vh] animate-in zoom-in-95 duration-200">
         {/* Modal Header */}
@@ -47,7 +50,8 @@ export function MediaPicker({
           />
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }
 export default MediaPicker;

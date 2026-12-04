@@ -550,9 +550,10 @@ export function ContentEditorShell({
   }, [id]);
 
   return (
-    <div className="flex flex-col min-h-screen bg-slate-50/20">
+    // Exactly one window tall: only the panels inside scroll, never the page, so the side panels stay put.
+    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50/20">
       {/* Editor Top Bar */}
-      <header className="h-14 border-b border-slate-200 bg-white flex items-center justify-between px-6 sticky top-0 z-40 select-none">
+      <header className="h-14 border-b border-slate-200 bg-white flex shrink-0 items-center justify-between px-6 z-40 select-none">
         <div className="flex items-center gap-3">
           <Link
             href={contentType === 'blog' ? '/blogs' : '/case-studies'}
@@ -624,7 +625,7 @@ export function ContentEditorShell({
       </header>
 
       {/* Editor Inner Layout Workspace */}
-      <div className="flex flex-1 overflow-hidden h-[calc(100vh-3.5rem)]">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {contentType === 'case-study' && docData.layout ? (
           /* Case-study page builder: toolbox + canvas */
           <CaseStudyBuilder
