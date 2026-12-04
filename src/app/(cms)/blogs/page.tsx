@@ -4,7 +4,7 @@ import { CmsShell } from '@/components/cms/layout/CmsShell';
 import { BlogListTable } from '@/components/cms/shared/BlogListTable';
 import { CmsNotice, apiErrorMessage } from '@/components/cms/shared/CmsNotice';
 import { parseStatusParam } from '@/lib/list-filters';
-import { listBlogs, toListItem } from '@/lib/backend/blogs';
+import { listBlogRows } from '@/lib/backend/blogs';
 
 interface BlogsListPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -16,9 +16,7 @@ export default async function BlogsListPage({ searchParams }: BlogsListPageProps
 
   let posts;
   try {
-    posts = (await listBlogs())
-      .map(toListItem)
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    posts = (await listBlogRows()).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   } catch (error) {
     return (
       <CmsShell>

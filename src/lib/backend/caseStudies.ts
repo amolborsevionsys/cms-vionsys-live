@@ -1,4 +1,4 @@
-import { backendFetch, backendFetchAll } from './client';
+import { BackendError, backendFetch, backendFetchAll } from './client';
 
 /**
  * Case studies from the backend API (/case-studies), mapped to the shapes the CMS UI was built on
@@ -126,7 +126,55 @@ export async function getCaseStudy(id: string): Promise<ApiCaseStudy> {
   return (await backendFetch<ApiCaseStudy>(`/case-studies/${encodeURIComponent(id)}`)).data;
 }
 
-/** Row for CaseStudyListTable. */
+/**
+ * One row of GET /case-studies/summary: the list page's fields without the content, so the list loads
+ * fast. `slug`, `industry`, `publishedAt` and `metricCount` are not in the summary yet; the list uses
+ * them when present.
+ */
+export interface ApiCaseStudySummary {
+  id: string;
+  title: string;
+  status: CaseStudyStatus;
+  client: string;
+  lastUpdated: string;
+  slug?: string;
+  industry?: string;
+  publishedAt?: string | null;
+  metricCount?: number;
+}
+
+export async function listCaseStudySummaries(): Promise<ApiCaseStudySummary[]> {
+  return backendFetchAll<ApiCaseStudySummary>('/case-studies/summary');
+}
+
+/** Rows for CaseStudyListTable, from /case-studies/summary. */
+export async function listCaseStudyRows() {
+  try {
+    return (await listCaseStudySummaries()).map(summaryToListItem);
+  } catch (error) {
+    // A backend without /case-studies/summary reads "summary" as an id. Remove once it is deployed everywhere.
+    if (error instanceof BackendError && (error.status === 400 || error.status === 404)) {
+      return (await listCaseStudies()).map(toListItem);
+    }
+    throw error;
+  }
+}
+
+function summaryToListItem(summary: ApiCaseStudySummary) {
+  return {
+    id: summary.id,
+    title: summary.title,
+    slug: summary.slug ?? null,
+    clientName: summary.client,
+    industry: summary.industry ?? null,
+    status: summary.status,
+    publishedAt: summary.publishedAt ?? null,
+    updatedAt: summary.lastUpdated,
+    metricCount: summary.metricCount ?? null,
+  };
+}
+
+/** Row for CaseStudyListTable, from a full case study. */
 export function toListItem(cs: ApiCaseStudy) {
   return {
     id: cs.id,

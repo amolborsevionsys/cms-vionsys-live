@@ -14,20 +14,23 @@ import { formatDate } from '@/lib/format-date';
 export interface CaseStudyListItem {
   id: string;
   title: string;
-  slug: string;
+  /** Missing in /case-studies/summary for now; without it the row links to the CMS preview. */
+  slug?: string | null;
   clientName: string;
-  industry: string;
+  /** Missing in /case-studies/summary for now (the column is hidden when no row has it). */
+  industry?: string | null;
   /** DRAFT, PUBLISHED or ARCHIVED from the API; older data without it falls back to publishedAt. */
   status?: string;
-  publishedAt: string | Date | null;
+  publishedAt?: string | Date | null;
   updatedAt: string | Date;
-  metricCount: number;
+  /** Missing in /case-studies/summary for now (the column is hidden when no row has it). */
+  metricCount?: number | null;
 }
 
 type CaseStudyRow = ContentRow & {
   clientName: string;
-  industry: string;
-  metricCount: number;
+  industry: string | null;
+  metricCount: number | null;
   updatedAt: string | Date;
 };
 
@@ -66,22 +69,28 @@ interface CaseStudyListTableProps {
 }
 
 export function CaseStudyListTable({ caseStudies, initialStatus }: CaseStudyListTableProps) {
+  // The summary API has no industry or metric count yet: hide those columns instead of "Not set" everywhere.
+  const hasIndustry = caseStudies.some((cs) => cs.industry != null);
+  const hasMetrics = caseStudies.some((cs) => cs.metricCount != null);
+  const visibleColumns = columns.filter(
+    (c) => (c.key !== 'industry' || hasIndustry) && (c.key !== 'metrics' || hasMetrics)
+  );
   const rows: CaseStudyRow[] = caseStudies.map((cs) => {
     const status = (cs.status ?? (cs.publishedAt != null ? 'PUBLISHED' : 'DRAFT')) as ContentStatus;
-    const isLive = status === 'PUBLISHED';
+    const isLive = status === 'PUBLISHED' && Boolean(cs.slug);
     return {
       id: cs.id,
       title: cs.title,
       status,
-      searchText: `${cs.title} ${cs.slug} ${cs.clientName} ${cs.industry}`.toLowerCase(),
+      searchText: `${cs.title} ${cs.slug ?? ''} ${cs.clientName ?? ''} ${cs.industry ?? ''}`.toLowerCase(),
       editHref: `/case-studies/${cs.id}/edit`,
       view: isLive
-        ? { href: getCaseStudyLiveUrl(cs.slug), label: 'View on vionsys.com', external: true }
+        ? { href: getCaseStudyLiveUrl(cs.slug!), label: 'View on vionsys.com', external: true }
         : // Website previews need API preview tokens (not available yet); the CMS preview page works.
           { href: `/case-studies/${cs.id}/preview`, label: 'Preview', external: true },
       clientName: cs.clientName,
-      industry: cs.industry,
-      metricCount: cs.metricCount,
+      industry: cs.industry ?? null,
+      metricCount: cs.metricCount ?? null,
       updatedAt: cs.updatedAt,
     };
   });
@@ -89,7 +98,7 @@ export function CaseStudyListTable({ caseStudies, initialStatus }: CaseStudyList
   return (
     <ContentTable
       rows={rows}
-      columns={columns}
+      columns={visibleColumns}
       noun={{ one: 'case study', many: 'case studies' }}
       newHref="/case-studies/new"
       newLabel="New case study"

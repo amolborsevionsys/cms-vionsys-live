@@ -14,12 +14,13 @@ import { formatDate } from '@/lib/format-date';
 export interface BlogListItem {
   id: string;
   title: string;
-  slug: string;
+  /** Missing in /blogs/summary for now; without it the row links to the CMS preview. */
+  slug?: string | null;
   status: string;
   publishedAt?: string | Date | null;
   updatedAt: string | Date;
   category: { name: string } | null;
-  author: { name: string } | null;
+  author?: { name: string } | null;
 }
 
 type BlogRow = ContentRow & { category: string; author: string; updatedAt: string | Date };
@@ -42,18 +43,20 @@ interface BlogListTableProps {
 }
 
 export function BlogListTable({ posts, initialStatus }: BlogListTableProps) {
+  // The summary API has no author yet: hide the column rather than show a dash on every row.
+  const visibleColumns = posts.some((post) => post.author) ? columns : columns.filter((c) => c.key !== 'author');
   const rows: BlogRow[] = posts.map((post) => {
     const category = post.category?.name ?? 'Uncategorized';
     const author = post.author?.name ?? '—';
-    const isLive = isPublishedContent(post.status, post.publishedAt);
+    const isLive = Boolean(post.slug) && isPublishedContent(post.status, post.publishedAt);
     return {
       id: post.id,
       title: post.title,
       status: (post.status as ContentStatus) ?? 'DRAFT',
-      searchText: `${post.title} ${post.slug} ${category} ${author}`.toLowerCase(),
+      searchText: `${post.title} ${post.slug ?? ''} ${category} ${author}`.toLowerCase(),
       editHref: `/blogs/${post.id}/edit`,
       view: isLive
-        ? { href: getBlogLiveUrl(post.slug), label: 'View on vionsys.com', external: true }
+        ? { href: getBlogLiveUrl(post.slug!), label: 'View on vionsys.com', external: true }
         : // Website previews need API preview tokens (not available yet); the CMS preview page works.
           { href: `/blogs/${post.id}/preview`, label: 'Preview', external: true },
       category,
@@ -65,7 +68,7 @@ export function BlogListTable({ posts, initialStatus }: BlogListTableProps) {
   return (
     <ContentTable
       rows={rows}
-      columns={columns}
+      columns={visibleColumns}
       noun={{ one: 'blog post', many: 'blog posts' }}
       newHref="/blogs/new"
       newLabel="New blog post"

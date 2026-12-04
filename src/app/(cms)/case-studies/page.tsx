@@ -4,7 +4,7 @@ import { CmsShell } from '@/components/cms/layout/CmsShell';
 import { CaseStudyListTable } from '@/components/cms/shared/CaseStudyListTable';
 import { CmsNotice, apiErrorMessage } from '@/components/cms/shared/CmsNotice';
 import { parseStatusParam } from '@/lib/list-filters';
-import { listCaseStudies, toListItem } from '@/lib/backend/caseStudies';
+import { listCaseStudyRows } from '@/lib/backend/caseStudies';
 
 interface CaseStudiesListPageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -16,9 +16,7 @@ export default async function CaseStudiesListPage({ searchParams }: CaseStudiesL
 
   let caseStudies;
   try {
-    caseStudies = (await listCaseStudies())
-      .map(toListItem)
-      .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+    caseStudies = (await listCaseStudyRows()).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   } catch (error) {
     return (
       <CmsShell>

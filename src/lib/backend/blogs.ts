@@ -1,4 +1,4 @@
-import { backendFetch, backendFetchAll } from './client';
+import { BackendError, backendFetch, backendFetchAll } from './client';
 import { categoryName } from './categories';
 
 /**
@@ -80,7 +80,54 @@ export async function getBlog(id: string): Promise<ApiBlog> {
   return (await backendFetch<ApiBlog>(`/blogs/${encodeURIComponent(id)}`)).data;
 }
 
-/** Row for BlogListTable. */
+/**
+ * One row of GET /blogs/summary: the list page's fields without the post content, so the list loads
+ * fast. `slug`, `publishedAt` and `author` are not in the summary yet; the list uses them when present.
+ */
+export interface ApiBlogSummary {
+  id: string;
+  title: string;
+  status: BlogStatus;
+  /** Category name (null when the post has none). */
+  category: string | null;
+  lastUpdated: string;
+  slug?: string;
+  publishedAt?: string | null;
+  author?: ApiAuthor | string | null;
+}
+
+export async function listBlogSummaries(): Promise<ApiBlogSummary[]> {
+  return backendFetchAll<ApiBlogSummary>('/blogs/summary');
+}
+
+/** Rows for BlogListTable, from /blogs/summary. */
+export async function listBlogRows() {
+  try {
+    return (await listBlogSummaries()).map(summaryToListItem);
+  } catch (error) {
+    // A backend without /blogs/summary reads "summary" as a post id. Remove once it is deployed everywhere.
+    if (error instanceof BackendError && (error.status === 400 || error.status === 404)) {
+      return (await listBlogs()).map(toListItem);
+    }
+    throw error;
+  }
+}
+
+function summaryToListItem(summary: ApiBlogSummary) {
+  const author = authorName(summary.author ?? null);
+  return {
+    id: summary.id,
+    title: summary.title,
+    slug: summary.slug ?? null,
+    status: summary.status,
+    publishedAt: summary.publishedAt ?? null,
+    updatedAt: summary.lastUpdated,
+    category: summary.category ? { name: summary.category } : null,
+    author: author ? { name: author } : null,
+  };
+}
+
+/** Row for BlogListTable, from a full blog post. */
 export function toListItem(blog: ApiBlog) {
   const category = categoryName(blog.categoryId);
   const author = authorName(blog.author);

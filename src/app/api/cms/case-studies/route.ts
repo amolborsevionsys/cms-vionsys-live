@@ -1,14 +1,14 @@
 import { NextRequest } from 'next/server';
 import { ApiResponse } from '../../../../lib/api-response';
-import { createCaseStudy, listCaseStudies, toEditorData, toListItem } from '../../../../lib/backend/caseStudies';
+import { createCaseStudy, listCaseStudyRows, toEditorData } from '../../../../lib/backend/caseStudies';
 import { routeError } from '../../../../lib/backend/route';
 import { revalidateSiteOnChange } from '../../../../lib/site-revalidate';
 
 /** Case-study list and create, passed to the backend API (it checks roles and validates). */
 export async function GET() {
   try {
-    const caseStudies = await listCaseStudies();
-    return ApiResponse.success(caseStudies.map(toListItem), { total: caseStudies.length });
+    const rows = await listCaseStudyRows();
+    return ApiResponse.success(rows, { total: rows.length });
   } catch (error) {
     return routeError(error);
   }
