@@ -1,15 +1,12 @@
 import React from 'react';
-import { CmsShell } from './CmsShell';
 
 /**
- * Shown by the section `loading.tsx` files while a CMS page waits for the backend API. The sidebar and
- * top bar appear at once, so a click on a sidebar link responds immediately instead of leaving the
- * previous page on screen until the data arrives. Opening a single blog post or case study uses the
- * full-screen CmsItemLoading instead.
+ * Shown by the section `loading.tsx` files while a CMS page waits for the backend API. Only the page area
+ * shows it: the sidebar and top bar come from the shared layout and stay in place. Opening a single blog
+ * post or case study uses the full-screen CmsItemLoading instead.
  */
 export function CmsPageLoading() {
   return (
-    <CmsShell>
       <div role="status" aria-live="polite" className="space-y-6 animate-pulse">
         <span className="sr-only">Loading…</span>
         <div className="flex items-center justify-between">
@@ -29,7 +26,6 @@ export function CmsPageLoading() {
           ))}
         </div>
       </div>
-    </CmsShell>
   );
 }
 

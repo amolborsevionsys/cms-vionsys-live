@@ -1,13 +1,12 @@
 import React from 'react';
-import { requireAuthPage } from '../../../features/auth/require-auth';
-import { CmsShell } from '../../../components/cms/layout/CmsShell';
-import { MediaLibrary } from '../../../components/cms/media/MediaLibrary';
+import { requireAuthPage } from '@/features/auth/require-auth';
+import { MediaLibrary } from '@/components/cms/media/MediaLibrary';
 
 export default async function MediaPage() {
   await requireAuthPage();
 
   return (
-    <CmsShell>
+    <>
       <div className="space-y-4 select-none">
         <div>
           <h2 className="text-base font-bold text-slate-800">Media Library Explorer</h2>
@@ -15,7 +14,7 @@ export default async function MediaPage() {
         </div>
         <MediaLibrary />
       </div>
-    </CmsShell>
+    </>
   );
 }
 export const dynamic = 'force-dynamic';

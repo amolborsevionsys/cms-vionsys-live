@@ -1,7 +1,6 @@
 import React from 'react';
-import { requireAuthPage } from '../../../../features/auth/require-auth';
-import { CmsShell } from '../../../../components/cms/layout/CmsShell';
-import { SchemaGenerator } from '../../../../features/seo/schema-generator';
+import { requireAuthPage } from '@/features/auth/require-auth';
+import { SchemaGenerator } from '@/features/seo/schema-generator';
 import { Code2 } from 'lucide-react';
 
 export default async function SchemaSettingsPage() {
@@ -9,7 +8,7 @@ export default async function SchemaSettingsPage() {
   const orgSchema = SchemaGenerator.getOrganizationSchema();
 
   return (
-    <CmsShell>
+    <>
       <div className="space-y-6 select-none">
         {/* Header */}
         <div className="flex justify-between items-center bg-white p-4 border border-slate-200 rounded-xl shadow-2xs">
@@ -30,7 +29,7 @@ export default async function SchemaSettingsPage() {
           </div>
         </div>
       </div>
-    </CmsShell>
+    </>
   );
 }
 export const dynamic = 'force-dynamic';

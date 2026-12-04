@@ -1,13 +1,12 @@
 import React from 'react';
 import { requireAuthPage } from '@/features/auth/require-auth';
-import { CmsShell } from '@/components/cms/layout/CmsShell';
 import { Cpu, Globe } from 'lucide-react';
 
 export default async function LlmsSettingsPage() {
   await requireAuthPage();
 
   return (
-    <CmsShell>
+    <>
       <div className="space-y-6 select-none max-w-3xl">
         {/* Header */}
         <div className="flex justify-between items-center bg-white p-4 border border-slate-200 rounded-xl shadow-2xs">
@@ -40,7 +39,7 @@ export default async function LlmsSettingsPage() {
           </div>
         </div>
       </div>
-    </CmsShell>
+    </>
   );
 }
 export const dynamic = 'force-dynamic';

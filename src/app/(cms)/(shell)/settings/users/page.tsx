@@ -1,6 +1,5 @@
 import React from 'react';
 import { requireAuthPage } from '@/features/auth/require-auth';
-import { CmsShell } from '@/components/cms/layout/CmsShell';
 import { CmsNotice, apiErrorMessage } from '@/components/cms/shared/CmsNotice';
 import { BackendError, backendFetchAll } from '@/lib/backend/client';
 import { toCmsRole } from '@/lib/backend/session';
@@ -24,18 +23,18 @@ export default async function UsersSettingsPage() {
   } catch (error) {
     const forbidden = error instanceof BackendError && error.status === 403;
     return (
-      <CmsShell>
+      <>
         <CmsNotice
           tone="error"
           title={forbidden ? 'Only admins can see user accounts' : 'User accounts could not be loaded'}
           message={forbidden ? 'Ask an admin if you need an account changed.' : apiErrorMessage(error)}
         />
-      </CmsShell>
+      </>
     );
   }
 
   return (
-    <CmsShell>
+    <>
       <div className="space-y-6 select-none max-w-4xl">
         <div className="flex justify-between items-center bg-white p-4 border border-slate-200 rounded-xl shadow-2xs">
           <div>
@@ -80,7 +79,7 @@ export default async function UsersSettingsPage() {
           </div>
         </div>
       </div>
-    </CmsShell>
+    </>
   );
 }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { motion } from 'framer-motion';
@@ -14,29 +14,41 @@ import {
   PanelLeftClose,
   PanelLeft
 } from 'lucide-react';
+import { SIDEBAR_COOKIE } from './sidebar-state';
 
 interface SidebarProps {
   user?: { name: string; email: string; role: string } | null;
+  /** From the cookie, read on the server, so the first paint already has the right width. */
+  initialCollapsed?: boolean;
 }
 
-export function CmsSidebar({ user }: SidebarProps) {
+export function CmsSidebar({ user, initialCollapsed = false }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
-  const [isCollapsed, setIsCollapsed] = useState(false);
-
-  // Load initial collapsed state from localStorage on mount
-  useEffect(() => {
-    const saved = localStorage.getItem('sidebar-collapsed');
-    if (saved === 'true') {
-      setIsCollapsed(true);
-    }
-  }, []);
+  const [isCollapsed, setIsCollapsed] = useState(initialCollapsed);
 
   const toggleCollapse = () => {
-    const nextState = !isCollapsed;
-    setIsCollapsed(nextState);
-    localStorage.setItem('sidebar-collapsed', String(nextState));
+    const next = !isCollapsed;
+    setIsCollapsed(next);
+    // A cookie (not localStorage) so the server draws the next page at the same width.
+    document.cookie = `${SIDEBAR_COOKIE}=${next ? 'collapsed' : 'expanded'}; path=/; max-age=31536000; samesite=lax`;
   };
+
+  // Ctrl+\ (Cmd+\ on Mac) collapses or expands the sidebar from anywhere.
+  const toggleRef = useRef(toggleCollapse);
+  useEffect(() => {
+    toggleRef.current = toggleCollapse;
+  });
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key === '\\') {
+        e.preventDefault();
+        toggleRef.current();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -68,9 +80,12 @@ export function CmsSidebar({ user }: SidebarProps) {
 
   return (
     <motion.aside
+      aria-label="CMS navigation"
+      // No animation on first paint: the width already comes from the cookie.
+      initial={false}
       animate={{ width: isCollapsed ? 64 : 256 }}
       transition={{ duration: 0.26, ease: [0.2, 0.8, 0.2, 1] }} // slow standard curve
-      className="border-r border-slate-200 bg-white flex flex-col h-screen shrink-0 relative overflow-hidden select-none"
+      className="sticky top-0 flex h-dvh shrink-0 select-none flex-col overflow-hidden border-r border-slate-200 bg-white"
     >
       {/* Sidebar Header */}
       <div className="h-16 px-4 border-b border-slate-100 flex items-center justify-between shrink-0">
@@ -85,7 +100,9 @@ export function CmsSidebar({ user }: SidebarProps) {
           type="button"
           onClick={toggleCollapse}
           className="p-1.5 hover:bg-slate-50 active-press rounded-md text-slate-400 hover:text-slate-700 cursor-pointer"
-          title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+          title={isCollapsed ? 'Expand sidebar (Ctrl+\\)' : 'Collapse sidebar (Ctrl+\\)'}
+          aria-label={isCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          aria-expanded={!isCollapsed}
         >
           {isCollapsed ? <PanelLeft className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
         </button>

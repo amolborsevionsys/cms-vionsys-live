@@ -1,6 +1,5 @@
 import React from 'react';
 import { requireAuthPage } from '@/features/auth/require-auth';
-import { CmsShell } from '@/components/cms/layout/CmsShell';
 import { CmsNotice } from './CmsNotice';
 
 interface PendingFeaturePageProps {
@@ -13,9 +12,9 @@ interface PendingFeaturePageProps {
 export async function PendingFeaturePage({ title, message, endpoints }: PendingFeaturePageProps) {
   await requireAuthPage();
   return (
-    <CmsShell>
+    <>
       <CmsNotice tone="pending" title={title} message={message} endpoints={endpoints} />
-    </CmsShell>
+    </>
   );
 }
 
