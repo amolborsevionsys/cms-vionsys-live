@@ -1,5 +1,5 @@
-import { listBlogs } from '@/lib/backend/blogs';
-import { listCaseStudies } from '@/lib/backend/caseStudies';
+import { getBlog, listBlogRows } from '@/lib/backend/blogs';
+import { getCaseStudy, listCaseStudyRows } from '@/lib/backend/caseStudies';
 import { listActivityLogs, parseActivity, type ActivityTarget, type ApiActivityLog } from '@/lib/backend/activityLogs';
 import { logger } from '@/lib/logger';
 
@@ -142,36 +142,38 @@ async function fetchActivity(): Promise<ApiActivityLog[] | null> {
   }
 }
 
-/** Built from the backend's blog and case-study lists and its activity log. */
-export async function getDashboardData(): Promise<DashboardData> {
-  const [blogs, caseStudies, activityLogs] = await Promise.all([listBlogs(), listCaseStudies(), fetchActivity()]);
-  const blogCount = (status: string) => blogs.filter((b) => b.status === status).length;
+interface DraftRef {
+  id: string;
+  kind: ContentKind;
+  title: string;
+  updatedAt: Date;
+}
 
-  const draftBlogs = blogs.filter((b) => b.status === 'DRAFT');
-  const draftCaseStudies = caseStudies.filter((c) => c.status === 'DRAFT');
-
-  const drafts: DraftItem[] = [
-    ...draftBlogs.map((b) => ({
-      id: b.id,
-      kind: 'blog' as const,
-      title: b.title,
-      updatedAt: new Date(b.updatedAt),
-      authorName: authorName(b.author),
-      missing: getMissing({
-        kind: 'blog',
-        title: b.title,
-        slug: b.slug,
-        seoTitle: b.seo?.title,
-        seoDescription: b.seo?.description,
-        image: b.featuredImage,
-        imageAlt: b.featuredImageAlt,
-      }),
-    })),
-    ...draftCaseStudies.map((c) => ({
-      id: c.id,
-      kind: 'case-study' as const,
-      title: c.title,
-      updatedAt: new Date(c.updatedAt),
+/**
+ * The summary lists leave out SEO, images, client and author, which the readiness check needs, so they
+ * are fetched for the few drafts the dashboard shows (in parallel, one small request each).
+ */
+async function loadDraft(draft: DraftRef): Promise<DraftItem> {
+  try {
+    if (draft.kind === 'blog') {
+      const b = await getBlog(draft.id);
+      return {
+        ...draft,
+        authorName: authorName(b.author),
+        missing: getMissing({
+          kind: 'blog',
+          title: b.title,
+          slug: b.slug,
+          seoTitle: b.seo?.title,
+          seoDescription: b.seo?.description,
+          image: b.featuredImage,
+          imageAlt: b.featuredImageAlt,
+        }),
+      };
+    }
+    const c = await getCaseStudy(draft.id);
+    return {
+      ...draft,
       authorName: authorName(c.author),
       missing: getMissing({
         kind: 'case-study',
@@ -184,10 +186,31 @@ export async function getDashboardData(): Promise<DashboardData> {
         clientName: c.clientName,
         resultStats: c.resultStats?.length ?? 0,
       }),
-    })),
+    };
+  } catch (error) {
+    logger.warn(`Dashboard: details of ${draft.kind} ${draft.id} could not be loaded`, error);
+    return { ...draft, authorName: null, missing: ['details (could not be loaded)'] };
+  }
+}
+
+/**
+ * Built from the backend's blog and case-study summaries (no content, so they load fast), the full
+ * details of the drafts shown, and the activity log.
+ */
+export async function getDashboardData(): Promise<DashboardData> {
+  const [blogs, caseStudies, activityLogs] = await Promise.all([listBlogRows(), listCaseStudyRows(), fetchActivity()]);
+  const blogCount = (status: string) => blogs.filter((b) => b.status === status).length;
+
+  const draftBlogs = blogs.filter((b) => b.status === 'DRAFT');
+  const draftCaseStudies = caseStudies.filter((c) => c.status === 'DRAFT');
+
+  const latestDrafts: DraftRef[] = [
+    ...draftBlogs.map((b) => ({ id: b.id, kind: 'blog' as const, title: b.title, updatedAt: new Date(b.updatedAt) })),
+    ...draftCaseStudies.map((c) => ({ id: c.id, kind: 'case-study' as const, title: c.title, updatedAt: new Date(c.updatedAt) })),
   ]
     .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
     .slice(0, DRAFT_LIMIT);
+  const drafts = await Promise.all(latestDrafts.map(loadDraft));
 
   const recentlyPublished: PublishedItem[] = [
     ...blogs
