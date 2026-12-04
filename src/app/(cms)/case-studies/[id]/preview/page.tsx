@@ -5,7 +5,7 @@ import { BackendError } from '@/lib/backend/client';
 import { getCaseStudy, toPreviewData } from '@/lib/backend/caseStudies';
 import Link from 'next/link';
 import { CaseStudyLayoutRenderer } from '@/components/case-study-layout/CaseStudyLayoutRenderer';
-import { resolveLayout } from '@/features/case-studies/layout/layout.utils';
+import { resolveCanvas } from '@/features/case-studies/layout/canvas';
 import { ArrowLeft, Info, Sparkles, Award, Eye } from 'lucide-react';
 
 interface CaseStudyPreviewPageProps {
@@ -80,7 +80,7 @@ export default async function CaseStudyPreviewPage({ params }: CaseStudyPreviewP
               cta: cs.ctaHeading
                 ? { heading: cs.ctaHeading, body: cs.ctaBody, buttonLabel: cs.ctaButtonLabel, buttonUrl: cs.ctaButtonUrl }
                 : null,
-              layout: resolveLayout(cs.layoutJson),
+              layout: resolveCanvas(cs.layout),
             }}
           />
         </div>

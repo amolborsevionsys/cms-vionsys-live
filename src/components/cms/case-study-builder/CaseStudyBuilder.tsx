@@ -1,48 +1,45 @@
 'use client';
 
-import React, { useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import ReactGridLayout, { useContainerWidth, verticalCompactor, type EventCallback, type Layout, type LayoutItem } from 'react-grid-layout';
+import 'react-grid-layout/css/styles.css';
+import 'react-resizable/css/styles.css';
 import {
-  DndContext,
-  DragOverlay,
-  KeyboardSensor,
-  PointerSensor,
-  closestCorners,
-  pointerWithin,
-  useDroppable,
-  useSensor,
-  useSensors,
-  type CollisionDetection,
-  type DragEndEvent,
-  type DragOverEvent,
-  type DragStartEvent,
-} from '@dnd-kit/core';
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Copy,
+  GripVertical,
+  Maximize2,
+  Minus,
+  Plus,
+  Redo2,
+  Trash2,
+  Undo2,
+  X,
+} from 'lucide-react';
+import { isBoundBlock, type Block, type BlockType, type RowStyle, type TemplateId } from '@/features/case-studies/layout/layout.types';
+import { TEMPLATES, createBlock } from '@/features/case-studies/layout/layout.utils';
 import {
-  SortableContext,
-  sortableKeyboardCoordinates,
-  useSortable,
-  verticalListSortingStrategy,
-} from '@dnd-kit/sortable';
-import { CSS } from '@dnd-kit/utilities';
-import { ArrowDown, ArrowUp, Check, Columns3, Copy, GripVertical, Pencil, Plus, Trash2, X } from 'lucide-react';
-import {
-  MAX_COLUMNS,
-  MIN_COLUMN_SPAN,
-  ROW_PRESETS,
-  isBoundBlock,
-  type Block,
-  type BlockType,
-  type CaseStudyLayout,
-  type LayoutColumn,
-  type LayoutRow,
-  type RowStyle,
-  type TemplateId,
-} from '@/features/case-studies/layout/layout.types';
-import { TEMPLATES, getUsedBoundTypes } from '@/features/case-studies/layout/layout.utils';
-import {
-  LayoutBlock,
-  rowContainerClass,
-  type CaseStudyRenderData,
-} from '@/components/case-study-layout/CaseStudyLayoutRenderer';
+  CANVAS_COLS,
+  CANVAS_GAP,
+  CANVAS_MIN_W,
+  CANVAS_ROW_HEIGHT,
+  DEFAULT_SIZE,
+  addItem,
+  applyPositions,
+  canvasUsedBound,
+  duplicateItem,
+  removeItem,
+  rowsForHeight,
+  setItemStyle,
+  sortItems,
+  updateItemBlockData,
+  type CanvasItem,
+  type CanvasLayout,
+} from '@/features/case-studies/layout/canvas';
+import { LayoutBlock, rowContainerClass, type CaseStudyRenderData } from '@/components/case-study-layout/CaseStudyLayoutRenderer';
 import { ConfirmDialog } from '../shared/ConfirmDialog';
 import { BLOCK_META } from './block-meta';
 import { BoundBlockEditor, FreeBlockEditor, type BoundEditorContext } from './BlockEditors';
@@ -51,44 +48,21 @@ import { ImportReviewDialog } from './import/ImportReviewDialog';
 import { answerToTextBlock, type ImportSectionId } from './import/apply-import';
 import type { ImportResultPayload } from '../ai/AiPanel';
 import type { CaseStudyExtraction } from '@/features/case-studies/import/import.schema';
-import * as ops from './layout-ops';
 
 const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
 const toolButton = `inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
-const smallSelect = 'cursor-pointer rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700';
+const smallSelect = 'w-full cursor-pointer rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700';
 
-const SPAN_CLASS: Record<number, string> = {
-  1: 'lg:col-span-1', 2: 'lg:col-span-2', 3: 'lg:col-span-3', 4: 'lg:col-span-4',
-  5: 'lg:col-span-5', 6: 'lg:col-span-6', 7: 'lg:col-span-7', 8: 'lg:col-span-8',
-  9: 'lg:col-span-9', 10: 'lg:col-span-10', 11: 'lg:col-span-11', 12: 'lg:col-span-12',
-};
+/** Elements inside a block that must not start a drag (buttons). */
+const NO_DRAG = 'cs-no-drag';
 
-type DragKind = 'row' | 'block' | 'tool-block' | 'tool-row';
-
-/**
- * Collision rules:
- *  - blocks and rows being re-ordered use closestCorners (smooth sortable feel);
- *  - items dragged from the toolbox use the element under the pointer, preferring
- *    the most specific target (block → column → row → end of page).
- */
-const TOOL_PRIORITY: Record<string, number> = { block: 0, column: 1, row: 2, 'canvas-end': 3 };
-const collisionDetection: CollisionDetection = (args) => {
-  const kind = args.active.data.current?.kind as DragKind | undefined;
-  if (kind !== 'tool-block' && kind !== 'tool-row') return closestCorners(args);
-
-  const allowed = kind === 'tool-row' ? ['row', 'canvas-end'] : ['block', 'column', 'row', 'canvas-end'];
-  const kindOf = (c: { data?: { droppableContainer?: { data: { current?: { kind?: string } } } } }) =>
-    c.data?.droppableContainer?.data.current?.kind ?? '';
-  const hits = pointerWithin(args)
-    .filter((c) => allowed.includes(kindOf(c)))
-    .sort((a, b) => (TOOL_PRIORITY[kindOf(a)] ?? 9) - (TOOL_PRIORITY[kindOf(b)] ?? 9));
-  return hits.length > 0 ? hits.slice(0, 1) : [];
-};
+export type UpdateLayout = (updater: (prev: CanvasLayout) => CanvasLayout, options?: { silent?: boolean }) => void;
 
 export interface CaseStudyBuilderProps {
-  layout: CaseStudyLayout;
-  updateLayout: (updater: (prev: CaseStudyLayout) => CaseStudyLayout) => void;
+  layout: CanvasLayout;
+  /** `silent` changes (grid compaction, auto-fit heights) do not mark the document as edited. */
+  updateLayout: UpdateLayout;
   templateId: TemplateId;
   onTemplateChange: (templateId: TemplateId) => void;
   ctx: BoundEditorContext & { challengeHtml: string };
@@ -100,8 +74,15 @@ export interface CaseStudyBuilderProps {
   caseStudyId?: string;
   /** Apply reviewed AI-extracted content to the case study. */
   onApplyImport: (extraction: CaseStudyExtraction, selected: Set<ImportSectionId>, templateId: TemplateId) => void;
+  /** Undo / redo of the whole case study (kept by the editor shell). `version` changes on every undo or redo. */
+  history: { canUndo: boolean; canRedo: boolean; version: number; onUndo: () => void; onRedo: () => void };
 }
 
+/**
+ * Case-study page canvas. Blocks sit on a 12-column grid: drag them anywhere, resize them from any
+ * side, and they snap to the grid and float up so the page has no holes. A block is never shorter
+ * than its content. The selected block is edited in the panel on the right.
+ */
 export function CaseStudyBuilder({
   layout,
   updateLayout,
@@ -112,23 +93,23 @@ export function CaseStudyBuilder({
   footer,
   caseStudyId,
   onApplyImport,
+  history,
 }: CaseStudyBuilderProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [dragging, setDragging] = useState<{ kind: DragKind; label: string } | null>(null);
   const [pendingTemplate, setPendingTemplate] = useState<TemplateId | null>(null);
   const [pendingDelete, setPendingDelete] = useState<Block | null>(null);
   const [importReview, setImportReview] = useState<ImportResultPayload<CaseStudyExtraction> | null>(null);
+  const [isMoving, setIsMoving] = useState(false);
+  /** Rows each block's content needs (measured); blocks cannot be resized smaller than this. */
+  const [contentRows, setContentRows] = useState<Record<string, number>>({});
+  /** Block type being dragged from the toolbox (HTML drag events cannot read their data on dragover). */
+  const toolDrag = useRef<BlockType | null>(null);
 
-  // Stable id so dnd-kit's accessibility attributes match between server and client.
-  const dndId = useId();
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
-  );
+  const { width, containerRef, mounted } = useContainerWidth();
+  const usedBound = useMemo(() => canvasUsedBound(layout), [layout]);
+  const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
-  const usedBound = useMemo(() => getUsedBoundTypes(layout), [layout]);
-
-  // Data the canvas preview renders, built from the live editor state.
+  // Data the block previews render, built from the live editor state.
   const { doc } = ctx;
   const preview: CaseStudyRenderData = {
     title: doc.title || 'Untitled case study',
@@ -153,216 +134,242 @@ export function CaseStudyBuilder({
     layout,
   };
 
-  const select = (blockId: string) => {
-    setSelectedId(blockId);
-    requestAnimationFrame(() =>
-      document.getElementById(`block-${blockId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    );
+  const select = (id: string) => {
+    setSelectedId(id);
+    requestAnimationFrame(() => document.getElementById(`block-${id}`)?.scrollIntoView({ behavior: 'smooth', block: 'nearest' }));
   };
 
-  // --- Adding from the toolbox (click = append at the bottom) ------------------------------
+  // --- Grid <-> canvas --------------------------------------------------------------------
 
-  const addBlockAtEnd = (type: BlockType) => {
-    if (isBoundBlock(type) && usedBound.has(type)) return;
-    const block = ops.createBlock(type);
-    updateLayout((prev) => ops.addRow(prev, [12], block));
+  const gridLayout: Layout = useMemo(
+    () =>
+      layout.items.map((item): LayoutItem => {
+        const minH = Math.max(1, contentRows[item.id] ?? 1);
+        return { i: item.id, x: item.x, y: item.y, w: item.w, h: Math.max(item.h, minH), minW: CANVAS_MIN_W, minH };
+      }),
+    [layout.items, contentRows]
+  );
+
+  const differs = (positions: Layout) =>
+    positions.some((p) => {
+      const item = layout.items.find((it) => it.id === p.i);
+      return item && (item.x !== p.x || item.y !== p.y || item.w !== p.w || item.h !== p.h);
+    });
+
+  // Compaction and auto-fit heights: keep the canvas in step without marking the document edited.
+  const onLayoutChange = (positions: Layout) => {
+    if (differs(positions)) updateLayout((prev) => applyPositions(prev, [...positions]), { silent: true });
+  };
+  // A finished drag or resize is an edit.
+  const onUserChange: EventCallback = (positions) => {
+    setIsMoving(false);
+    updateLayout((prev) => applyPositions(prev, [...positions]));
+  };
+
+  const onMeasure = useCallback((id: string, px: number) => {
+    const rows = rowsForHeight(px);
+    setContentRows((prev) => (prev[id] === rows ? prev : { ...prev, [id]: rows }));
+  }, []);
+
+  // --- Adding blocks ------------------------------------------------------------------------
+
+  const canAdd = (type: BlockType) => !(isBoundBlock(type) && usedBound.has(type));
+
+  const addAtEnd = (type: BlockType) => {
+    if (!canAdd(type)) return;
+    const block = createBlock(type);
+    updateLayout((prev) => addItem(prev, block));
     select(block.id);
   };
 
-  const addRowAtEnd = (spans: number[]) => updateLayout((prev) => ops.addRow(prev, spans));
-
-  // --- Drag and drop ----------------------------------------------------------------------
-
-  const onDragStart = (e: DragStartEvent) => {
-    const data = e.active.data.current as { kind?: DragKind; blockType?: BlockType; spans?: number[] } | undefined;
-    if (!data?.kind) return;
-    let label = 'Container';
-    if (data.kind === 'tool-block' && data.blockType) label = BLOCK_META[data.blockType].label;
-    if (data.kind === 'block') {
-      const loc = ops.findBlock(layout, String(e.active.id));
-      if (loc) label = BLOCK_META[layout.rows[loc.rowIndex].columns[loc.colIndex].blocks[loc.blockIndex].type].label;
-    }
-    if (data.kind === 'tool-row' && data.spans) label = `Container (${data.spans.join(' / ')})`;
-    setDragging({ kind: data.kind, label });
+  const onDrop = (positions: Layout, item: LayoutItem | undefined) => {
+    const type = toolDrag.current;
+    toolDrag.current = null;
+    setIsMoving(false);
+    if (!type || !item || !canAdd(type)) return;
+    const block = createBlock(type);
+    updateLayout((prev) => addItem(applyPositions(prev, [...positions]), block, { x: item.x, y: item.y, w: item.w, h: item.h }));
+    select(block.id);
   };
 
-  // Moving an existing block into a different column previews in place while dragging.
-  const onDragOver = (e: DragOverEvent) => {
-    if (e.active.data.current?.kind !== 'block' || !e.over) return;
-    const activeId = String(e.active.id);
-    const overId = String(e.over.id);
-    const overKind = e.over.data.current?.kind;
-    if (overKind !== 'block' && overKind !== 'column') return;
+  const requestDelete = (item: CanvasItem) => {
+    // Free blocks with content get a confirmation; sections keep their content anyway.
+    if (!isBoundBlock(item.block.type) && !isEmptyBlock(item.block, preview)) setPendingDelete(item.block);
+    else {
+      updateLayout((prev) => removeItem(prev, item.id));
+      if (selectedId === item.id) setSelectedId(null);
+    }
+  };
 
+  const nudge = (patch: (item: CanvasItem) => Partial<CanvasItem>) => {
+    if (!selected) return;
+    updateLayout((prev) => ({ ...prev, items: prev.items.map((it) => (it.id === selected.id ? { ...it, ...patch(it) } : it)) }));
+  };
+
+  /** Keyboard alternative to dragging: swap with the previous / next block in reading order. */
+  const moveInOrder = (dir: -1 | 1) => {
+    if (!selected) return;
     updateLayout((prev) => {
-      const from = ops.findColumnId(prev, activeId);
-      const to = ops.findColumnId(prev, overId);
-      if (!from || !to || from === to) return prev;
-      return ops.moveBlockToColumn(prev, activeId, to, overKind === 'block' ? overId : null);
+      const order = sortItems(prev.items);
+      const index = order.findIndex((it) => it.id === selected.id);
+      const other = order[index + dir];
+      if (!other) return prev;
+      const me = order[index];
+      const next = new Map<string, Partial<CanvasItem>>();
+      if (other.y === me.y) {
+        next.set(me.id, { x: Math.min(other.x, CANVAS_COLS - me.w) });
+        next.set(other.id, { x: Math.min(me.x, CANVAS_COLS - other.w) });
+      } else if (dir < 0) {
+        next.set(me.id, { y: other.y });
+        next.set(other.id, { y: other.y + me.h });
+      } else {
+        next.set(other.id, { y: me.y });
+        next.set(me.id, { y: me.y + other.h });
+      }
+      return { ...prev, items: prev.items.map((it) => (next.has(it.id) ? { ...it, ...next.get(it.id) } : it)) };
     });
   };
 
-  const onDragEnd = (e: DragEndEvent) => {
-    setDragging(null);
-    if (!e.over) return;
-    const data = e.active.data.current as { kind?: DragKind; blockType?: BlockType; spans?: number[] } | undefined;
-    const activeId = String(e.active.id);
-    const overId = String(e.over.id);
-    const overKind = e.over.data.current?.kind as string | undefined;
-
-    switch (data?.kind) {
-      case 'row':
-        updateLayout((prev) => ops.reorderRows(prev, activeId, overId));
-        return;
-
-      case 'block':
-        if (overKind === 'block' && activeId !== overId) {
-          updateLayout((prev) =>
-            ops.findColumnId(prev, activeId) === ops.findColumnId(prev, overId) ? ops.reorderInColumn(prev, activeId, overId) : prev
-          );
-        }
-        return;
-
-      case 'tool-block': {
-        const type = data.blockType;
-        if (!type || (isBoundBlock(type) && usedBound.has(type))) return;
-        const block = ops.createBlock(type);
-        updateLayout((prev) => {
-          if (overKind === 'block') {
-            const col = ops.findColumnId(prev, overId);
-            return col ? ops.insertBlockAt(prev, col, block, overId) : prev;
-          }
-          if (overKind === 'column') return ops.insertBlockAt(prev, overId, block, null);
-          if (overKind === 'row') return ops.insertRowAt(prev, ops.findRowIndex(prev, overId) + 1, [12], block);
-          return ops.addRow(prev, [12], block);
-        });
-        select(block.id);
-        return;
-      }
-
-      case 'tool-row': {
-        const spans = data.spans ?? [12];
-        updateLayout((prev) =>
-          overKind === 'row' ? ops.insertRowAt(prev, ops.findRowIndex(prev, overId) + 1, spans) : ops.addRow(prev, spans)
-        );
-        return;
-      }
-    }
-  };
-
-  const requestDelete = (block: Block) => {
-    // Free blocks with content get a confirmation; bound blocks keep their content anyway.
-    if (!isBoundBlock(block.type) && !isEmptyBlock(block, preview)) setPendingDelete(block);
-    else updateLayout((prev) => ops.removeBlock(prev, block.id));
-  };
-
-  const isDraggingTool = dragging?.kind === 'tool-block' || dragging?.kind === 'tool-row';
-
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">
-      <DndContext
-        id={dndId}
-        sensors={sensors}
-        collisionDetection={collisionDetection}
-        onDragStart={onDragStart}
-        onDragOver={onDragOver}
-        onDragEnd={onDragEnd}
-        onDragCancel={() => setDragging(null)}
-      >
-        <Toolbox
-          layout={layout}
-          templateId={templateId}
-          usedBound={usedBound}
-          selectedId={selectedId}
-          onAddBlock={addBlockAtEnd}
-          onAddRow={addRowAtEnd}
-          onPickTemplate={(id) => setPendingTemplate(id)}
-          onSelectBlock={select}
-          caseStudyId={caseStudyId}
-          onImported={(result) => setImportReview(result as ImportResultPayload<CaseStudyExtraction>)}
-          onInsertAnswer={(answer) => {
-            const block = answerToTextBlock(answer);
-            updateLayout((prev) => ops.addRow(prev, [12], block));
-            select(block.id);
-          }}
-        />
+      <Toolbox
+        layout={layout}
+        templateId={templateId}
+        usedBound={usedBound}
+        selectedId={selectedId}
+        onAddBlock={addAtEnd}
+        onToolDragStart={(type) => {
+          toolDrag.current = type;
+          setIsMoving(true);
+        }}
+        onToolDragEnd={() => {
+          toolDrag.current = null;
+          setIsMoving(false);
+        }}
+        onPickTemplate={(id) => setPendingTemplate(id)}
+        onSelectBlock={select}
+        caseStudyId={caseStudyId}
+        onImported={(result) => setImportReview(result as ImportResultPayload<CaseStudyExtraction>)}
+        onInsertAnswer={(answer) => {
+          const block = answerToTextBlock(answer);
+          updateLayout((prev) => addItem(prev, block));
+          select(block.id);
+        }}
+      />
 
-        <div className="min-w-0 flex-1 overflow-y-auto bg-slate-100/60 px-6 py-6 pb-24">
-          <div className="mx-auto w-full max-w-6xl space-y-4">
-            {header}
+      <div className="min-w-0 flex-1 overflow-y-auto bg-slate-100/60 px-6 py-6 pb-24">
+        <div className="mx-auto w-full max-w-6xl space-y-4">
+          {header}
 
-            <SortableContext items={layout.rows.map((r) => r.id)} strategy={verticalListSortingStrategy}>
-              <div className="space-y-3">
-                {layout.rows.map((row, index) => (
-                  <SortableRow
-                    key={row.id}
-                    row={row}
-                    isFirst={index === 0}
-                    isLast={index === layout.rows.length - 1}
-                    isDraggingTool={isDraggingTool}
-                    onSpans={(spans) => updateLayout((prev) => ops.setRowSpans(prev, row.id, spans))}
-                    onStyle={(patch) => updateLayout((prev) => ops.setRowStyle(prev, row.id, patch))}
-                    onAddColumn={() => updateLayout((prev) => ops.addColumn(prev, row.id))}
-                    onMove={(dir) => updateLayout((prev) => ops.moveRow(prev, row.id, dir))}
-                    onRemove={() => updateLayout((prev) => ops.removeRow(prev, row.id))}
-                  >
-                    {row.columns.map((col, colIndex) => (
-                      <DroppableColumn
-                        key={col.id}
-                        column={col}
-                        canRemove={row.columns.length > 1}
-                        onRemove={() => updateLayout((prev) => ops.removeColumn(prev, row.id, col.id))}
-                        resizeHandle={
-                          colIndex < row.columns.length - 1 ? (
-                            <ResizeHandle
-                              leftSpan={col.span}
-                              pairSpan={col.span + row.columns[colIndex + 1].span}
-                              onResize={(span) => updateLayout((prev) => ops.resizeColumns(prev, row.id, colIndex, span))}
-                            />
-                          ) : null
-                        }
-                      >
-                        {col.blocks.map((block) => (
-                          <SortableBlock
-                            key={block.id}
-                            block={block}
-                            isSelected={selectedId === block.id}
-                            onSelect={() => setSelectedId(block.id)}
-                            onDone={() => setSelectedId(null)}
-                            onDuplicate={() => updateLayout((prev) => ops.duplicateBlock(prev, block.id))}
-                            onRemove={() => requestDelete(block)}
-                            preview={preview}
-                            editor={
-                              isBoundBlock(block.type) ? (
-                                <BoundBlockEditor type={block.type} ctx={ctx} />
-                              ) : (
-                                <FreeBlockEditor
-                                  block={block}
-                                  onChange={(data) => updateLayout((prev) => ops.updateBlockData(prev, block.id, data))}
-                                />
-                              )
-                            }
-                          />
-                        ))}
-                      </DroppableColumn>
-                    ))}
-                  </SortableRow>
+          <div className="flex items-center gap-3">
+            <p className="flex-1 text-[12px] text-slate-500">
+              Drag blocks anywhere on the page and pull their edges to resize. They snap to a 12-column grid; on
+              phones they stack from top to bottom.
+            </p>
+            <div className="flex shrink-0 gap-1">
+              <button
+                type="button"
+                onClick={history.onUndo}
+                disabled={!history.canUndo}
+                title="Undo (Ctrl+Z)"
+                aria-keyshortcuts="Control+Z Meta+Z"
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+              >
+                <Undo2 className="h-3.5 w-3.5" aria-hidden />
+                Undo
+              </button>
+              <button
+                type="button"
+                onClick={history.onRedo}
+                disabled={!history.canRedo}
+                title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
+                aria-keyshortcuts="Control+Shift+Z Control+Y Meta+Shift+Z"
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+              >
+                <Redo2 className="h-3.5 w-3.5" aria-hidden />
+                Redo
+              </button>
+            </div>
+          </div>
+
+          <div ref={containerRef} className="relative min-h-40 rounded-xl border border-slate-200 bg-white p-0">
+            {/* Column guides while something is moving */}
+            {isMoving && (
+              <div aria-hidden className="pointer-events-none absolute inset-0 grid grid-cols-12" style={{ columnGap: CANVAS_GAP }}>
+                {Array.from({ length: CANVAS_COLS }, (_, i) => (
+                  <div key={i} className="bg-brand-50/70" />
                 ))}
               </div>
-            </SortableContext>
+            )}
 
-            <CanvasEnd isEmpty={layout.rows.length === 0} isDraggingTool={isDraggingTool} onAddRow={() => addRowAtEnd([12])} />
+            {mounted && (
+              <ReactGridLayout
+                className="select-none"
+                width={width}
+                layout={gridLayout}
+                gridConfig={{ cols: CANVAS_COLS, rowHeight: CANVAS_ROW_HEIGHT, margin: [CANVAS_GAP, CANVAS_GAP], containerPadding: [0, 0] }}
+                dragConfig={{ enabled: true, cancel: `.${NO_DRAG}`, enableUserSelectHack: false }}
+                resizeConfig={{ enabled: true, handles: ['e', 'w', 's', 'se', 'sw'], enableUserSelectHack: false }}
+                dropConfig={{
+                  enabled: true,
+                  defaultItem: { w: 12, h: 4 },
+                  onDragOver: () => {
+                    const type = toolDrag.current;
+                    if (!type || !canAdd(type)) return false;
+                    return DEFAULT_SIZE[type];
+                  },
+                }}
+                compactor={verticalCompactor}
+                onLayoutChange={onLayoutChange}
+                onDragStart={() => setIsMoving(true)}
+                onResizeStart={() => setIsMoving(true)}
+                onDragStop={onUserChange}
+                onResizeStop={onUserChange}
+                onDrop={onDrop}
+              >
+                {layout.items.map((item) => (
+                  <div key={item.id} id={`block-${item.id}`}>
+                    <CanvasBlock
+                      item={item}
+                      preview={preview}
+                      isSelected={selectedId === item.id}
+                      onSelect={() => setSelectedId(item.id)}
+                      onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
+                      onRemove={() => requestDelete(item)}
+                      onMeasure={onMeasure}
+                    />
+                  </div>
+                ))}
+              </ReactGridLayout>
+            )}
 
-            {footer}
+            {layout.items.length === 0 && (
+              <p className="flex min-h-40 items-center justify-center px-6 text-center text-xs text-slate-500">
+                The page is empty. Drag a block here from the toolbox, or click one to add it.
+              </p>
+            )}
           </div>
-        </div>
 
-        <DragOverlay dropAnimation={null}>
-          {dragging ? (
-            <div className="rounded-lg border border-brand-300 bg-white px-3 py-2 text-xs text-slate-800 shadow-lg">{dragging.label}</div>
-          ) : null}
-        </DragOverlay>
-      </DndContext>
+          {footer}
+        </div>
+      </div>
+
+      {selected && (
+        <Inspector
+          // Remount after undo / redo so rich-text editors show the restored content.
+          key={`${selected.id}-${history.version}`}
+          item={selected}
+          ctx={ctx}
+          onClose={() => setSelectedId(null)}
+          onChange={(data) => updateLayout((prev) => updateItemBlockData(prev, selected.id, data))}
+          onStyle={(patch) => updateLayout((prev) => setItemStyle(prev, selected.id, patch))}
+          onDuplicate={() => updateLayout((prev) => duplicateItem(prev, selected.id))}
+          onRemove={() => requestDelete(selected)}
+          onNudge={nudge}
+          onMoveInOrder={moveInOrder}
+          minH={contentRows[selected.id] ?? 1}
+        />
+      )}
 
       {importReview && (
         <ImportReviewDialog
@@ -371,10 +378,10 @@ export function CaseStudyBuilder({
           warnings={importReview.warnings}
           currentTemplate={templateId}
           onCancel={() => setImportReview(null)}
-          onApply={(selected, chosenTemplate) => {
-            // Close any open block editor first so rich-text editors re-open with the imported content.
+          onApply={(chosen, chosenTemplate) => {
+            // Close the block editor first so rich-text editors re-open with the imported content.
             setSelectedId(null);
-            onApplyImport(importReview.extraction, selected, chosenTemplate);
+            onApplyImport(importReview.extraction, chosen, chosenTemplate);
             setImportReview(null);
           }}
         />
@@ -399,7 +406,10 @@ export function CaseStudyBuilder({
         confirmLabel="Delete block"
         isDanger
         onConfirm={() => {
-          if (pendingDelete) updateLayout((prev) => ops.removeBlock(prev, pendingDelete.id));
+          if (pendingDelete) {
+            updateLayout((prev) => removeItem(prev, pendingDelete.id));
+            if (selectedId === pendingDelete.id) setSelectedId(null);
+          }
           setPendingDelete(null);
         }}
         onCancel={() => setPendingDelete(null)}
@@ -408,7 +418,121 @@ export function CaseStudyBuilder({
   );
 }
 
-// --- Row (container) ------------------------------------------------------------------------
+// --- Block on the canvas ------------------------------------------------------------------------
+
+function CanvasBlock({
+  item,
+  preview,
+  isSelected,
+  onSelect,
+  onDuplicate,
+  onRemove,
+  onMeasure,
+}: {
+  item: CanvasItem;
+  preview: CaseStudyRenderData;
+  isSelected: boolean;
+  onSelect: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  onMeasure: (id: string, px: number) => void;
+}) {
+  const contentRef = useRef<HTMLDivElement>(null);
+  const meta = BLOCK_META[item.block.type];
+  const Icon = meta.icon;
+  const bound = isBoundBlock(item.block.type);
+  const empty = isEmptyBlock(item.block, preview);
+
+  // Report the content's natural height (plus the box's inner spacing) so the block is never cut off.
+  const styleKey = `${item.style?.background}-${item.style?.padding}`;
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const report = () => {
+      const box = el.parentElement ? getComputedStyle(el.parentElement) : null;
+      const padding = box ? parseFloat(box.paddingTop) + parseFloat(box.paddingBottom) : 0;
+      onMeasure(item.id, el.offsetHeight + padding);
+    };
+    report();
+    const observer = new ResizeObserver(report);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [item.id, onMeasure, styleKey]);
+
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`${meta.label} block. Drag to move, drag an edge to resize, Enter to edit.`}
+      aria-pressed={isSelected}
+      onClick={onSelect}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect();
+        }
+      }}
+      className={`group relative h-full cursor-grab rounded-lg bg-white outline-none transition-shadow active:cursor-grabbing ${
+        isSelected ? 'ring-2 ring-brand-500' : 'ring-1 ring-slate-200 hover:ring-slate-300 focus-visible:ring-2 focus-visible:ring-brand-400'
+      }`}
+    >
+      {/* Label and actions, shown on hover or when selected */}
+      <div
+        className={`pointer-events-none absolute inset-x-1 -top-3 z-10 flex items-center gap-1 transition-opacity ${
+          isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'
+        }`}
+      >
+        <span className="inline-flex items-center gap-1 rounded-md bg-slate-900/85 px-1.5 py-0.5 text-[11px] text-white">
+          <GripVertical className="h-3 w-3" aria-hidden />
+          <Icon className="h-3 w-3" aria-hidden />
+          {meta.label}
+        </span>
+        <span className="ml-auto flex gap-0.5 rounded-md bg-white/95 shadow-sm ring-1 ring-slate-200">
+          {!bound && (
+            <button
+              type="button"
+              aria-label={`Duplicate ${meta.label}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onDuplicate();
+              }}
+              className={`${NO_DRAG} pointer-events-auto ${toolButton}`}
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label={bound ? `Remove ${meta.label} from page` : `Delete ${meta.label}`}
+            title={bound ? 'Removes it from the page. The content is kept and the section can be added back.' : 'Delete block'}
+            onClick={(e) => {
+              e.stopPropagation();
+              onRemove();
+            }}
+            className={`${NO_DRAG} pointer-events-auto ${toolButton} hover:bg-rose-50 hover:text-rose-700`}
+          >
+            <Trash2 className="h-3.5 w-3.5" aria-hidden />
+          </button>
+        </span>
+      </div>
+
+      <div className={`h-full overflow-hidden rounded-lg ${rowContainerClass(item.style)}`}>
+        <div ref={contentRef} className="pointer-events-none">
+          {empty ? (
+            <p className="flex items-center gap-2 p-3 text-xs text-slate-400">
+              <Plus className="h-3.5 w-3.5" aria-hidden />
+              {meta.description}. Click to add content.
+            </p>
+          ) : (
+            <LayoutBlock block={item.block} cs={preview} />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// --- Settings panel for the selected block ------------------------------------------------------
 
 const BACKGROUND_OPTIONS: { value: RowStyle['background']; label: string }[] = [
   { value: 'none', label: 'No background' },
@@ -422,353 +546,161 @@ const PADDING_OPTIONS: { value: RowStyle['padding']; label: string }[] = [
   { value: 'lg', label: 'Large spacing' },
 ];
 
-function SortableRow({
-  row,
-  isFirst,
-  isLast,
-  isDraggingTool,
-  onSpans,
+function Inspector({
+  item,
+  ctx,
+  minH,
+  onClose,
+  onChange,
   onStyle,
-  onAddColumn,
-  onMove,
-  onRemove,
-  children,
-}: {
-  row: LayoutRow;
-  isFirst: boolean;
-  isLast: boolean;
-  isDraggingTool: boolean;
-  onSpans: (spans: number[]) => void;
-  onStyle: (patch: Partial<RowStyle>) => void;
-  onAddColumn: () => void;
-  onMove: (dir: -1 | 1) => void;
-  onRemove: () => void;
-  children: React.ReactNode;
-}) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging, isOver } = useSortable({
-    id: row.id,
-    data: { kind: 'row' },
-  });
-  const presetId = row.columns.map((c) => c.span).join('-');
-  const isPreset = ROW_PRESETS.some((p) => p.id === presetId);
-  const style = row.style ?? { background: 'none', padding: 'none' };
-  const canAddColumn =
-    row.columns.length < MAX_COLUMNS && row.columns.some((c) => c.span >= MIN_COLUMN_SPAN * 2);
-
-  return (
-    <section
-      ref={setNodeRef}
-      style={{ transform: CSS.Transform.toString(transform), transition }}
-      aria-label="Container"
-      className={`group/row relative rounded-xl border bg-white p-2 shadow-sm transition-colors ${
-        isDragging ? 'border-brand-300 opacity-60' : 'border-slate-200 hover:border-slate-300'
-      } ${isOver && isDraggingTool ? 'ring-2 ring-brand-300' : ''}`}
-    >
-      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
-        <button
-          ref={setActivatorNodeRef}
-          type="button"
-          aria-label="Drag container"
-          className={`${toolButton} cursor-grab active:cursor-grabbing`}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="h-4 w-4" aria-hidden />
-        </button>
-        <select aria-label="Columns" value={isPreset ? presetId : ''} onChange={(e) => {
-          const preset = ROW_PRESETS.find((p) => p.id === e.target.value);
-          if (preset) onSpans(preset.spans);
-        }} className={smallSelect}>
-          {!isPreset && <option value="">Custom ({row.columns.map((c) => c.span).join(' / ')})</option>}
-          {ROW_PRESETS.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Background" value={style.background} onChange={(e) => onStyle({ background: e.target.value as RowStyle['background'] })} className={smallSelect}>
-          {BACKGROUND_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <select aria-label="Spacing" value={style.padding} onChange={(e) => onStyle({ padding: e.target.value as RowStyle['padding'] })} className={smallSelect}>
-          {PADDING_OPTIONS.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-
-        <div className="ml-auto flex items-center gap-0.5 opacity-70 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
-          <button type="button" aria-label="Add column" title="Add column" disabled={!canAddColumn} onClick={onAddColumn} className={toolButton}>
-            <Columns3 className="h-4 w-4" aria-hidden />
-          </button>
-          <button type="button" aria-label="Move container up" disabled={isFirst} onClick={() => onMove(-1)} className={toolButton}>
-            <ArrowUp className="h-4 w-4" aria-hidden />
-          </button>
-          <button type="button" aria-label="Move container down" disabled={isLast} onClick={() => onMove(1)} className={toolButton}>
-            <ArrowDown className="h-4 w-4" aria-hidden />
-          </button>
-          <button type="button" aria-label="Delete container" onClick={onRemove} className={`${toolButton} hover:bg-rose-50 hover:text-rose-700`}>
-            <Trash2 className="h-4 w-4" aria-hidden />
-          </button>
-        </div>
-      </div>
-
-      <div data-row-grid className={`grid grid-cols-1 gap-3 lg:grid-cols-12 ${rowContainerClass(row.style)}`}>
-        {children}
-      </div>
-
-      {isOver && isDraggingTool && (
-        <p className="pointer-events-none absolute -bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-brand-600 px-2.5 py-0.5 text-[11px] text-white">
-          Drop to add below
-        </p>
-      )}
-    </section>
-  );
-}
-
-// --- Column -----------------------------------------------------------------------------------
-
-function DroppableColumn({
-  column,
-  canRemove,
-  onRemove,
-  resizeHandle,
-  children,
-}: {
-  column: LayoutColumn;
-  canRemove: boolean;
-  onRemove: () => void;
-  resizeHandle: React.ReactNode;
-  children: React.ReactNode;
-}) {
-  const { setNodeRef, isOver } = useDroppable({ id: column.id, data: { kind: 'column' } });
-  return (
-    <div
-      ref={setNodeRef}
-      className={`group/col relative flex min-h-24 flex-col gap-2 rounded-lg border border-dashed p-1.5 transition-colors ${
-        SPAN_CLASS[column.span] ?? 'lg:col-span-12'
-      } ${isOver ? 'border-brand-400 bg-brand-50/60' : 'border-transparent hover:border-slate-300'}`}
-    >
-      {canRemove && (
-        <button
-          type="button"
-          aria-label="Remove column"
-          title="Remove column (its blocks move to the neighbouring column)"
-          onClick={onRemove}
-          className={`absolute -top-2 -right-2 z-10 hidden h-5 w-5 cursor-pointer items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 shadow-sm group-hover/col:flex hover:text-rose-700 focus-visible:flex ${focusRing}`}
-        >
-          <X className="h-3 w-3" aria-hidden />
-        </button>
-      )}
-      <SortableContext items={column.blocks.map((b) => b.id)} strategy={verticalListSortingStrategy}>
-        {children}
-      </SortableContext>
-      {column.blocks.length === 0 && (
-        <p className="flex flex-1 items-center justify-center rounded-lg border border-dashed border-slate-300 bg-white/60 px-3 py-6 text-center text-xs text-slate-400">
-          Drag a block here from the toolbox
-        </p>
-      )}
-      {resizeHandle}
-    </div>
-  );
-}
-
-/** Drag (or use arrow keys) to move the boundary between two columns, snapping to the 12-column grid. */
-function ResizeHandle({ leftSpan, pairSpan, onResize }: { leftSpan: number; pairSpan: number; onResize: (span: number) => void }) {
-  const [liveSpan, setLiveSpan] = useState<number | null>(null);
-  const min = MIN_COLUMN_SPAN;
-  const max = pairSpan - MIN_COLUMN_SPAN;
-
-  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const grid = (e.currentTarget as HTMLElement).closest('[data-row-grid]') as HTMLElement | null;
-    if (!grid) return;
-    const unit = grid.getBoundingClientRect().width / 12;
-    const startX = e.clientX;
-    const start = leftSpan;
-
-    const move = (ev: PointerEvent) => {
-      const span = Math.min(Math.max(start + Math.round((ev.clientX - startX) / unit), min), max);
-      setLiveSpan(span);
-      onResize(span);
-    };
-    const up = () => {
-      setLiveSpan(null);
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
-      document.body.style.cursor = '';
-    };
-    document.body.style.cursor = 'col-resize';
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-  };
-
-  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'ArrowLeft' && leftSpan > min) {
-      e.preventDefault();
-      onResize(leftSpan - 1);
-    } else if (e.key === 'ArrowRight' && leftSpan < max) {
-      e.preventDefault();
-      onResize(leftSpan + 1);
-    }
-  };
-
-  const shown = liveSpan ?? leftSpan;
-  return (
-    <div
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize columns"
-      aria-valuenow={leftSpan}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      aria-valuetext={`${leftSpan} of 12 and ${pairSpan - leftSpan} of 12`}
-      tabIndex={0}
-      onPointerDown={onPointerDown}
-      onKeyDown={onKeyDown}
-      className={`group/handle absolute top-0 -right-[11px] z-20 hidden h-full w-[10px] cursor-col-resize touch-none items-center justify-center lg:flex ${focusRing}`}
-    >
-      <span
-        aria-hidden
-        className={`h-12 w-1 rounded-full transition-colors ${liveSpan !== null ? 'bg-brand-600' : 'bg-slate-300 group-hover/handle:bg-brand-500'}`}
-      />
-      {liveSpan !== null && (
-        <span className="absolute top-2 rounded bg-slate-900 px-1.5 py-0.5 text-[11px] whitespace-nowrap text-white">
-          {shown} / {pairSpan - shown}
-        </span>
-      )}
-    </div>
-  );
-}
-
-// --- End of page drop zone --------------------------------------------------------------------
-
-function CanvasEnd({ isEmpty, isDraggingTool, onAddRow }: { isEmpty: boolean; isDraggingTool: boolean; onAddRow: () => void }) {
-  const { setNodeRef, isOver } = useDroppable({ id: 'canvas-end', data: { kind: 'canvas-end' } });
-  return (
-    <div
-      ref={setNodeRef}
-      className={`flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed text-center transition-colors ${
-        isEmpty ? 'py-16' : 'py-6'
-      } ${isOver ? 'border-brand-400 bg-brand-50' : isDraggingTool ? 'border-brand-200 bg-white' : 'border-slate-300'}`}
-    >
-      <p className="text-xs text-slate-500">
-        {isEmpty ? 'The page is empty. Drag a container or block here from the toolbox.' : 'Drop here to add at the bottom of the page'}
-      </p>
-      <button
-        type="button"
-        onClick={onAddRow}
-        className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 ${focusRing}`}
-      >
-        <Plus className="h-3.5 w-3.5" aria-hidden />
-        Add empty container
-      </button>
-    </div>
-  );
-}
-
-// --- Block -------------------------------------------------------------------------------------
-
-function SortableBlock({
-  block,
-  isSelected,
-  onSelect,
-  onDone,
   onDuplicate,
   onRemove,
-  preview,
-  editor,
+  onNudge,
+  onMoveInOrder,
 }: {
-  block: Block;
-  isSelected: boolean;
-  onSelect: () => void;
-  onDone: () => void;
+  item: CanvasItem;
+  ctx: BoundEditorContext;
+  minH: number;
+  onClose: () => void;
+  onChange: (data: unknown) => void;
+  onStyle: (patch: Partial<RowStyle>) => void;
   onDuplicate: () => void;
   onRemove: () => void;
-  preview: CaseStudyRenderData;
-  editor: React.ReactNode;
+  onNudge: (patch: (item: CanvasItem) => Partial<CanvasItem>) => void;
+  onMoveInOrder: (dir: -1 | 1) => void;
 }) {
-  const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } = useSortable({
-    id: block.id,
-    data: { kind: 'block' },
-  });
-  const meta = BLOCK_META[block.type];
+  const meta = BLOCK_META[item.block.type];
   const Icon = meta.icon;
-  const bound = isBoundBlock(block.type);
-  const empty = isEmptyBlock(block, preview);
+  const bound = isBoundBlock(item.block.type);
+  const style = item.style ?? { background: 'none', padding: 'none' };
 
   return (
-    <div
-      id={`block-${block.id}`}
-      ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={`scroll-mt-24 rounded-lg border bg-white transition-shadow ${isDragging ? 'opacity-50' : ''} ${
-        isSelected ? 'border-brand-400 shadow-md ring-2 ring-brand-100' : 'border-slate-200 hover:border-slate-300 hover:shadow-sm'
-      }`}
-    >
-      <div className="flex items-center gap-1 border-b border-slate-100 px-1.5 py-1">
-        <button
-          ref={setActivatorNodeRef}
-          type="button"
-          aria-label={`Drag ${meta.label} block`}
-          className={`${toolButton} cursor-grab active:cursor-grabbing`}
-          {...attributes}
-          {...listeners}
-        >
-          <GripVertical className="h-4 w-4" aria-hidden />
+    <aside aria-label={`${meta.label} settings`} className="flex w-96 shrink-0 flex-col border-l border-slate-200 bg-white">
+      <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2.5">
+        <Icon className="h-4 w-4 text-slate-500" aria-hidden />
+        <h2 className="text-sm text-slate-900">{meta.label}</h2>
+        <button type="button" aria-label="Close settings" onClick={onClose} className={`ml-auto ${toolButton}`}>
+          <X className="h-4 w-4" aria-hidden />
         </button>
-        <Icon className="h-4 w-4 shrink-0 text-slate-400" aria-hidden />
-        <span className="truncate text-xs text-slate-700">{meta.label}</span>
-        <div className="ml-auto flex items-center gap-0.5">
-          {isSelected ? (
-            <button type="button" onClick={onDone} className={`inline-flex cursor-pointer items-center gap-1 rounded-md bg-brand-600 px-2 py-1 text-xs text-white hover:bg-brand-700 ${focusRing}`}>
-              <Check className="h-3.5 w-3.5" aria-hidden />
-              Done
-            </button>
-          ) : (
-            <button type="button" aria-label={`Edit ${meta.label}`} onClick={onSelect} className={toolButton}>
-              <Pencil className="h-4 w-4" aria-hidden />
-            </button>
-          )}
-          {!bound && (
-            <button type="button" aria-label={`Duplicate ${meta.label}`} onClick={onDuplicate} className={toolButton}>
-              <Copy className="h-4 w-4" aria-hidden />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label={bound ? `Remove ${meta.label} from page` : `Delete ${meta.label}`}
-            title={bound ? 'Removes it from the page. The content is kept and the section can be added back.' : 'Delete block'}
-            onClick={onRemove}
-            className={`${toolButton} hover:bg-rose-50 hover:text-rose-700`}
-          >
-            <Trash2 className="h-4 w-4" aria-hidden />
-          </button>
-        </div>
       </div>
 
-      {isSelected ? (
-        <div className="p-3">{editor}</div>
-      ) : (
-        <button type="button" onClick={onSelect} aria-label={`Edit ${meta.label}`} className={`block w-full cursor-pointer rounded-b-lg p-3 text-left ${focusRing}`}>
-          {empty ? (
-            <span className="flex items-center gap-2 text-xs text-slate-400">
-              <Plus className="h-3.5 w-3.5" aria-hidden />
-              {meta.description}. Click to add content.
-            </span>
+      <div className="flex-1 space-y-5 overflow-y-auto p-3">
+        <section className="space-y-2">
+          <h3 className="text-xs text-slate-900">Content</h3>
+          {bound ? (
+            <BoundBlockEditor type={item.block.type as Parameters<typeof BoundBlockEditor>[0]['type']} ctx={ctx} />
           ) : (
-            <div className="pointer-events-none max-h-80 overflow-hidden [mask-image:linear-gradient(to_bottom,black_85%,transparent)]">
-              <LayoutBlock block={block} cs={preview} />
-            </div>
+            <FreeBlockEditor block={item.block} onChange={onChange} />
           )}
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-xs text-slate-900">Position and size</h3>
+          <p className="text-[12px] text-slate-500">
+            {item.w} of {CANVAS_COLS} columns wide, starting at column {item.x + 1}. Drag the block or its edges on the
+            page, or use these buttons.
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <NudgeButton label="Move up" icon={ArrowUp} onClick={() => onMoveInOrder(-1)} />
+            <NudgeButton label="Move down" icon={ArrowDown} onClick={() => onMoveInOrder(1)} />
+            <NudgeButton label="Move left" icon={ArrowLeft} disabled={item.x === 0} onClick={() => onNudge((it) => ({ x: it.x - 1 }))} />
+            <NudgeButton
+              label="Move right"
+              icon={ArrowRight}
+              disabled={item.x + item.w >= CANVAS_COLS}
+              onClick={() => onNudge((it) => ({ x: it.x + 1 }))}
+            />
+            <NudgeButton label="Narrower" icon={Minus} disabled={item.w <= CANVAS_MIN_W} onClick={() => onNudge((it) => ({ w: it.w - 1 }))} />
+            <NudgeButton
+              label="Wider"
+              icon={Plus}
+              disabled={item.x + item.w >= CANVAS_COLS}
+              onClick={() => onNudge((it) => ({ w: it.w + 1 }))}
+            />
+            <NudgeButton label="Shorter" icon={Minus} disabled={item.h <= minH} onClick={() => onNudge((it) => ({ h: Math.max(minH, it.h - 1) }))} />
+            <NudgeButton label="Taller" icon={Plus} onClick={() => onNudge((it) => ({ h: it.h + 1 }))} />
+          </div>
+          <button
+            type="button"
+            onClick={() => onNudge(() => ({ x: 0, w: CANVAS_COLS }))}
+            disabled={item.x === 0 && item.w === CANVAS_COLS}
+            className={`inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+          >
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden />
+            Full width
+          </button>
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-xs text-slate-900">Box</h3>
+          <label className="block space-y-1">
+            <span className="text-[12px] text-slate-500">Background</span>
+            <select value={style.background} onChange={(e) => onStyle({ background: e.target.value as RowStyle['background'] })} className={smallSelect}>
+              {BACKGROUND_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="text-[12px] text-slate-500">Inner spacing</span>
+            <select value={style.padding} onChange={(e) => onStyle({ padding: e.target.value as RowStyle['padding'] })} className={smallSelect}>
+              {PADDING_OPTIONS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        </section>
+      </div>
+
+      <div className="flex gap-2 border-t border-slate-200 p-3">
+        {!bound && (
+          <button
+            type="button"
+            onClick={onDuplicate}
+            className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 ${focusRing}`}
+          >
+            <Copy className="h-3.5 w-3.5" aria-hidden />
+            Duplicate
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={onRemove}
+          className={`inline-flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-md border border-rose-200 px-2 py-1.5 text-xs text-rose-700 hover:bg-rose-50 ${focusRing}`}
+        >
+          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+          {bound ? 'Remove from page' : 'Delete'}
         </button>
-      )}
-    </div>
+      </div>
+    </aside>
+  );
+}
+
+function NudgeButton({
+  label,
+  icon: Icon,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+    >
+      <Icon className="h-3.5 w-3.5" aria-hidden />
+      {label}
+    </button>
   );
 }
 

@@ -58,7 +58,7 @@ as well as on a custom domain.
 | Login, logout, session renewal | Backend `/auth/*` |
 | Dashboard | Built from `/blogs` and `/case-studies`; recent activity from `/activity-logs` |
 | Blog posts: list, create, edit, delete, preview page | Backend `/blogs` |
-| Case studies: list, create, edit (builder), delete, preview page | Backend `/case-studies` |
+| Case studies: list, create, edit (canvas: drag, resize, undo/redo), delete, preview page | Backend `/case-studies` (layout saved as `layout`, version 2) |
 | Media library: list, upload, delete; images in the editor | Backend `/media` (permanent URLs once the backend has `AWS_S3_PUBLIC_BUCKET`) |
 | Users (read-only list, admins) | Backend `/users` |
 | Sitemap view | Built from `/blogs` and `/case-studies` |
@@ -67,9 +67,10 @@ as well as on a custom domain.
 
 Each of these pages or actions shows a notice, or answers `501 NOT_AVAILABLE`:
 
-- **Case-study layout and template**: the API has no `templateId` or `layout` field. The builder
-  still works, but a saved case study reopens with the classic template and its default layout, and
-  the website (which renders `layout` when present) gets none. Highest priority.
+- **Case-study layout and template** until the backend branch `feat/case-study-canvas` (adds `layout`
+  and `templateId` to case studies and the public API) is deployed. Before that, the canvas works but a
+  saved case study reopens with the classic template. The canvas format is described in
+  `src/features/case-studies/layout/canvas.ts`.
 - **Categories and tags** management (`/categories`); blog posts use the fixed list in `config/taxonomy.ts`
 - **Redirects** management (`/redirects`); slug changes already create redirects automatically
 - **API keys** (`/api-keys`)

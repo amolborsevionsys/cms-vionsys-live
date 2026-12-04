@@ -1,4 +1,5 @@
 import { BackendError, backendFetch, backendFetchAll } from './client';
+import { resolveCanvas } from '../../features/case-studies/layout/canvas';
 
 /**
  * Case studies from the backend API (/case-studies), mapped to the shapes the CMS UI was built on
@@ -92,17 +93,15 @@ export interface ApiCaseStudy {
   seo?: ApiSeo;
   aeoGeo?: ApiAeoGeo;
   schemaSettings?: { type?: string; customSchemaJson?: Record<string, unknown> | null };
+  /** Page canvas (features/case-studies/layout/canvas.ts); null or missing on older case studies. */
+  layout?: unknown;
+  templateId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-/**
- * Editor fields the API does not store yet; dropped on save (see docs/ENVIRONMENT.md). The layout
- * matters most: the website renders a case study's `layout` and `templateId` when present.
- */
+/** Editor fields the API does not store yet; dropped on save (see docs/ENVIRONMENT.md). */
 export const UNSUPPORTED_CASE_STUDY_FIELDS = [
-  'templateId',
-  'layout',
   'seo.ogDescription',
   'seo.ogImage',
   'aeoGeo.peopleAlsoAsk',
@@ -198,9 +197,9 @@ export function toEditorData(cs: ApiCaseStudy) {
     processSteps: withIds(cs.processSteps, 'step').sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
     faqs: withIds(cs.faqs, 'faq'),
     mediaGallery: cs.mediaGallery ?? [],
-    // Not stored by the API yet: the editor falls back to the classic template and its default layout.
-    templateId: 'classic',
-    layout: null,
+    // Canvas layout (version 2); older rows layouts and case studies without one are converted by the editor.
+    templateId: cs.templateId ?? 'classic',
+    layout: cs.layout ?? null,
     seo: {
       title: cs.seo?.title ?? '',
       description: cs.seo?.description ?? '',
@@ -252,7 +251,6 @@ export function toPreviewData(cs: ApiCaseStudy) {
       .sort((a, b) => (a.position ?? 0) - (b.position ?? 0)),
     faqs: withIds(cs.faqs, 'faq'),
     mediaGallery: toGallery(cs.mediaGallery),
-    layoutJson: null,
     seoMeta: cs.seo ?? null,
     aeoGeoMeta: cs.aeoGeo ?? null,
     schemaSettings: cs.schemaSettings ?? null,
@@ -298,6 +296,9 @@ export interface CaseStudySaveBody {
   seo?: ApiSeo;
   aeoGeo?: ApiAeoGeo;
   schema?: { type?: string; customSchemaJson?: Record<string, unknown> | null };
+  /** Page canvas (features/case-studies/layout/canvas.ts). */
+  layout?: unknown;
+  templateId?: string;
 }
 
 const orNull = (value: string | null | undefined) => (value === undefined ? undefined : value?.trim() ? value : null);
@@ -346,6 +347,9 @@ export function toApiPayload(body: CaseStudySaveBody) {
     })),
     mediaGallery: body.mediaGallery,
     faqs: body.faqs?.map((f) => ({ question: f.question, answer: f.answer })),
+    // Validated on the way in, so the API only ever stores a clean canvas.
+    layout: body.layout === undefined ? undefined : body.layout === null ? null : resolveCanvas(body.layout),
+    templateId: body.templateId,
     seo: seo
       ? definedOnly({
           title: seo.title,

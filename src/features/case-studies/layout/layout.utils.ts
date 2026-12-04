@@ -193,7 +193,7 @@ const KNOWN_TYPES = new Set<string>([...BOUND_BLOCK_TYPES, ...FREE_BLOCK_TYPES])
 const str = (v: unknown, max = 5000) => (typeof v === 'string' ? v.slice(0, max) : '');
 const id = (v: unknown) => (typeof v === 'string' && v.length > 0 && v.length <= 64 ? v : newId());
 
-function normalizeBlock(raw: unknown, seenBound: Set<string>): Block | null {
+export function normalizeBlock(raw: unknown, seenBound: Set<string>): Block | null {
   if (!raw || typeof raw !== 'object') return null;
   const b = raw as { id?: unknown; type?: unknown; data?: Record<string, unknown> };
   if (typeof b.type !== 'string' || !KNOWN_TYPES.has(b.type)) return null;
@@ -283,7 +283,7 @@ export function normalizeLayout(raw: unknown): CaseStudyLayout | null {
   return { version: LAYOUT_VERSION, rows };
 }
 
-function normalizeRowStyle(raw: unknown): RowStyle | null {
+export function normalizeRowStyle(raw: unknown): RowStyle | null {
   if (!raw || typeof raw !== 'object') return null;
   const s = raw as { background?: unknown; padding?: unknown };
   const background = s.background === 'muted' || s.background === 'brand' ? s.background : 'none';

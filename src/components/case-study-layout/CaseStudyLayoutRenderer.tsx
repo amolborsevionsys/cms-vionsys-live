@@ -2,16 +2,23 @@ import React from 'react';
 import type {
   Block,
   BoundBlockType,
-  CaseStudyLayout,
   RowStyle,
 } from '@/features/case-studies/layout/layout.types';
+import {
+  CANVAS_GAP,
+  CANVAS_ROW_HEIGHT,
+  sortItems,
+  type CanvasItem,
+  type CanvasLayout,
+} from '@/features/case-studies/layout/canvas';
 
 /*
- * Renders a case study from its page-builder layout.
+ * Renders a case study from its canvas layout (see features/case-studies/layout/canvas.ts).
  *
  * Used by the CMS preview AND intended to be copied into vionsys.com (see
  * docs/CASE_STUDY_LAYOUTS.md), so it must stay self-contained:
- *   - no CMS imports except the layout types (copy layout.types.ts alongside it),
+ *   - no CMS imports except the layout types and canvas helpers (copy layout.types.ts, layout.utils.ts
+ *     and canvas.ts alongside it),
  *   - no client-side hooks (works as a React Server Component),
  *   - plain Tailwind classes; restyle freely on the website.
  *
@@ -42,15 +49,8 @@ export interface CaseStudyRenderData {
     avatarUrl?: string | null;
   } | null;
   cta?: { heading: string; body?: string | null; buttonLabel?: string | null; buttonUrl?: string | null } | null;
-  layout: CaseStudyLayout;
+  layout: CanvasLayout;
 }
-
-/** Static class map so Tailwind can see every class at build time. */
-const SPAN_CLASS: Record<number, string> = {
-  1: 'md:col-span-1', 2: 'md:col-span-2', 3: 'md:col-span-3', 4: 'md:col-span-4',
-  5: 'md:col-span-5', 6: 'md:col-span-6', 7: 'md:col-span-7', 8: 'md:col-span-8',
-  9: 'md:col-span-9', 10: 'md:col-span-10', 11: 'md:col-span-11', 12: 'md:col-span-12',
-};
 
 /** Row container styles (light backgrounds only, so body text stays readable). */
 const ROW_BACKGROUND: Record<RowStyle['background'], string> = {
@@ -298,18 +298,31 @@ export function LayoutBlock({ block, cs }: { block: Block; cs: CaseStudyRenderDa
   }
 }
 
+/** Grid position of a canvas item on large screens (read by the lg: classes below). */
+const placement = (item: CanvasItem) =>
+  ({
+    '--cs-col': `${item.x + 1} / span ${item.w}`,
+    '--cs-row': `${item.y + 1} / span ${item.h}`,
+  }) as React.CSSProperties;
+
+/**
+ * Large screens: the 12-column grid of the editor, each block at its x / y / w / h; rows are at least
+ * CANVAS_ROW_HEIGHT and grow with the content, so text is never cut off. Small screens: one column in
+ * reading order (the DOM order).
+ */
 export function CaseStudyLayoutRenderer({ cs }: { cs: CaseStudyRenderData }) {
   return (
-    <article className="space-y-12">
-      {cs.layout.rows.map((row) => (
-        <div key={row.id} className={`grid grid-cols-1 gap-8 md:grid-cols-12 ${rowContainerClass(row.style)}`}>
-          {row.columns.map((col) => (
-            <div key={col.id} className={`space-y-6 ${SPAN_CLASS[col.span] ?? 'md:col-span-12'}`}>
-              {col.blocks.map((block) => (
-                <LayoutBlock key={block.id} block={block} cs={cs} />
-              ))}
-            </div>
-          ))}
+    <article
+      className="grid grid-cols-1 lg:grid-cols-12"
+      style={{ gap: CANVAS_GAP, gridAutoRows: `minmax(${CANVAS_ROW_HEIGHT}px, auto)` }}
+    >
+      {sortItems(cs.layout.items).map((item) => (
+        <div
+          key={item.id}
+          style={placement(item)}
+          className={`min-w-0 lg:[grid-column:var(--cs-col)] lg:[grid-row:var(--cs-row)] ${rowContainerClass(item.style)}`}
+        >
+          <LayoutBlock block={item.block} cs={cs} />
         </div>
       ))}
     </article>

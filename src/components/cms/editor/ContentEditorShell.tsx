@@ -32,8 +32,16 @@ import { BlogImportReviewDialog } from '../blog-ai/BlogImportReviewDialog';
 import { appendAnswerToBody, buildBlogUpdates, type BlogSectionId, type BodyMode } from '../blog-ai/apply-blog-import';
 import type { BlogExtraction } from '@/features/blogs/import/blog-import.schema';
 import type { SidebarTab } from './EditorSidebar';
-import { applyTemplate, isTemplateId, resolveLayout } from '@/features/case-studies/layout/layout.utils';
-import type { CaseStudyLayout, TemplateId } from '@/features/case-studies/layout/layout.types';
+import { isTemplateId } from '@/features/case-studies/layout/layout.utils';
+import { useUndoHistory } from '@/features/case-studies/useUndoHistory';
+import type { TemplateId } from '@/features/case-studies/layout/layout.types';
+import {
+  applyTemplateToCanvas,
+  canvasToRows,
+  resolveCanvas,
+  rowsToCanvas,
+  type CanvasLayout,
+} from '@/features/case-studies/layout/canvas';
 import type { CaseStudyExtraction } from '@/features/case-studies/import/import.schema';
 import {
   buildFieldUpdates,
@@ -104,7 +112,7 @@ export function ContentEditorShell({
     approachHtml: initialData?.approachHtml || '',
     approachJson: initialData?.approachJson || {},
     templateId: (isTemplateId(initialData?.templateId) ? initialData.templateId : 'classic') as TemplateId,
-    layout: (contentType === 'case-study' ? resolveLayout(initialData?.layout) : null) as CaseStudyLayout | null,
+    layout: (contentType === 'case-study' ? resolveCanvas(initialData?.layout) : null) as CanvasLayout | null,
   });
 
   // Tiptap Content
@@ -221,8 +229,35 @@ export function ContentEditorShell({
     docDataRef.current = { docData, contentHtml, contentJson, contentText, seo, aeoGeo, schema };
   }, [docData, contentHtml, contentJson, contentText, seo, aeoGeo, schema]);
 
+  // --- Undo / redo (case studies) --------------------------------------------------
+  // Snapshots of the case study (fields, canvas and challenge text) taken before each edit.
+  type HistorySnapshot = {
+    docData: typeof docData;
+    contentHtml: string;
+    contentJson: unknown;
+    contentText: string;
+  };
+  const history = useUndoHistory<HistorySnapshot>({
+    enabled: contentType === 'case-study',
+    read: () => {
+      const c = docDataRef.current;
+      return { docData: c.docData, contentHtml: c.contentHtml, contentJson: c.contentJson, contentText: c.contentText };
+    },
+    restore: s => {
+      docDataRef.current = { ...docDataRef.current, docData: s.docData, contentHtml: s.contentHtml, contentJson: s.contentJson, contentText: s.contentText };
+      setDocData(s.docData);
+      setContentHtml(s.contentHtml);
+      setContentJson(s.contentJson);
+      setContentText(s.contentText);
+      hasChangesRef.current = true;
+      setSaveStatus('unsaved');
+    },
+  });
+  const recordHistory = history.record;
+
   // Handle any field update
   const updateField = (field: string, value: any) => {
+    recordHistory();
     setDocData(prev => {
       const next = { ...prev, [field]: value };
       docDataRef.current = { ...docDataRef.current, docData: next };
@@ -232,14 +267,19 @@ export function ContentEditorShell({
     setSaveStatus('unsaved');
   };
 
-  // Functional updates so rapid drag events never work from a stale layout.
-  const updateLayout = (updater: (prev: CaseStudyLayout) => CaseStudyLayout) => {
+  // Functional updates so rapid drag events never work from a stale layout. `silent` changes come from
+  // the canvas itself (compaction, heights fitted to content) and do not count as an edit.
+  const updateLayout = (updater: (prev: CanvasLayout) => CanvasLayout, options?: { silent?: boolean }) => {
+    if (!options?.silent) recordHistory();
     setDocData(prev => {
       if (!prev.layout) return prev;
-      const next = { ...prev, layout: updater(prev.layout) };
+      const layout = updater(prev.layout);
+      if (layout === prev.layout) return prev;
+      const next = { ...prev, layout };
       docDataRef.current = { ...docDataRef.current, docData: next };
       return next;
     });
+    if (options?.silent) return;
     hasChangesRef.current = true;
     setSaveStatus('unsaved');
   };
@@ -276,6 +316,7 @@ export function ContentEditorShell({
 
   // Apply AI-imported content (reviewed by the editor) in one state update.
   const applyImport = (extraction: CaseStudyExtraction, selected: Set<ImportSectionId>, templateId: TemplateId) => {
+    recordHistory();
     const updates = buildFieldUpdates(extraction, selected, docDataRef.current.docData.ctaButtonUrl);
     setDocData(prev => {
       const next = {
@@ -283,7 +324,9 @@ export function ContentEditorShell({
         ...updates.fields,
         ...(updates.approach ? { approachHtml: updates.approach.html, approachJson: updates.approach.json } : {}),
         templateId,
-        layout: prev.layout ? buildImportedLayout(prev.layout, templateId, extraction, selected) : prev.layout,
+        layout: prev.layout
+          ? rowsToCanvas(buildImportedLayout(canvasToRows(prev.layout), templateId, extraction, selected))
+          : prev.layout,
       } as typeof prev;
       docDataRef.current = { ...docDataRef.current, docData: next };
       return next;
@@ -589,7 +632,7 @@ export function ContentEditorShell({
                 updateLayout={updateLayout}
                 templateId={docData.templateId}
                 onTemplateChange={templateId => {
-                  updateLayout(prev => applyTemplate(prev, templateId));
+                  updateLayout(prev => applyTemplateToCanvas(prev, templateId));
                   updateField('templateId', templateId);
                 }}
                 ctx={{
@@ -598,6 +641,7 @@ export function ContentEditorShell({
                   challengeJson: contentJson,
                   challengeHtml: contentHtml,
                   onChallengeChange: (html, json, text) => {
+                    recordHistory();
                     setContentHtml(html);
                     setContentJson(json);
                     setContentText(text);
@@ -611,6 +655,7 @@ export function ContentEditorShell({
                 }}
                 caseStudyId={id}
                 onApplyImport={applyImport}
+                history={{ canUndo: history.canUndo, canRedo: history.canRedo, version: history.version, onUndo: history.undo, onRedo: history.redo }}
                 header={
                   <>
                   {errorMessage && (
