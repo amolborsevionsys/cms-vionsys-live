@@ -2,6 +2,7 @@ import { NextRequest } from 'next/server';
 import { ApiResponse } from '../../../../../lib/api-response';
 import { deleteCaseStudy, getCaseStudy, toEditorData, updateCaseStudy } from '../../../../../lib/backend/caseStudies';
 import { routeError } from '../../../../../lib/backend/route';
+import { revalidateSiteOnChange } from '../../../../../lib/site-revalidate';
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -16,7 +17,12 @@ export async function GET(_request: NextRequest, { params }: Context) {
 /** The editor saves with PUT; the API updates with PATCH and only the fields sent. */
 export async function PUT(request: NextRequest, { params }: Context) {
   try {
-    const caseStudy = await updateCaseStudy((await params).id, await request.json());
+    const { id } = await params;
+    const body = await request.json();
+    // Read first: the website only needs refreshing if the item was or is live, and must drop an old slug.
+    const before = await getCaseStudy(id);
+    const caseStudy = await updateCaseStudy(id, body);
+    revalidateSiteOnChange('case-study', before, caseStudy);
     return ApiResponse.success(toEditorData(caseStudy));
   } catch (error) {
     return routeError(error);
@@ -25,7 +31,10 @@ export async function PUT(request: NextRequest, { params }: Context) {
 
 export async function DELETE(_request: NextRequest, { params }: Context) {
   try {
-    await deleteCaseStudy((await params).id);
+    const { id } = await params;
+    const before = await getCaseStudy(id);
+    await deleteCaseStudy(id);
+    revalidateSiteOnChange('case-study', before, null);
     return ApiResponse.success({ message: 'Case study deleted.' });
   } catch (error) {
     return routeError(error);

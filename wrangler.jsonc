@@ -1,0 +1,26 @@
+// Cloudflare Worker for the Vionsys CMS, built with OpenNext (`npm run deploy`). See docs/CLOUDFLARE.md.
+// The CMS has no database or storage of its own: every page is rendered per request from the backend API,
+// so the Worker needs no R2, D1, KV or Durable Objects.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "vionsys-cms",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-11-20",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": { "directory": ".open-next/assets", "binding": "ASSETS" },
+  "observability": { "enabled": true },
+
+  // Lets OpenNext call the Worker itself.
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "vionsys-cms" }],
+
+  // Plain settings. The one secret, FRONTEND_REVALIDATE_SECRET, is set with
+  // `npx wrangler secret put FRONTEND_REVALIDATE_SECRET`, never here.
+  "vars": {
+    // Backend API, including /api/v1.
+    "BACKEND_API_URL": "https://swapnil-cms-vionsys.vercel.app/api/v1",
+    // The public website, for "view live" and preview links.
+    "VIONSYS_FRONTEND_BASE_URL": "https://www.vionsys.com",
+    // Website cache refresh after publishing. Comma-separated: both copies of the site while they run side by side.
+    "FRONTEND_REVALIDATE_URL": "https://vionsys-site.swapnilpatil.workers.dev/api/revalidate/cms"
+  }
+}

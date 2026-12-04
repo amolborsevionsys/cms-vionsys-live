@@ -56,7 +56,7 @@ as well as on a custom domain.
 | Area | Status |
 |---|---|
 | Login, logout, session renewal | Backend `/auth/*` |
-| Dashboard | Built from `/blogs` and `/case-studies` (no activity log yet) |
+| Dashboard | Built from `/blogs` and `/case-studies`; recent activity from `/activity-logs` |
 | Blog posts: list, create, edit, delete, preview page | Backend `/blogs` |
 | Case studies: list, create, edit (builder), delete, preview page | Backend `/case-studies` |
 | Media library: list, upload, delete; images in the editor | Backend `/media` (permanent URLs once the backend has `AWS_S3_PUBLIC_BUCKET`) |
@@ -77,7 +77,6 @@ Each of these pages or actions shows a notice, or answers `501 NOT_AVAILABLE`:
 - **Version history** for posts
 - **AI assistant, document import, source files** (blogs and case studies)
 - **Media folders, alt text and captions**
-- **Activity log** on the dashboard
 - Blog fields the API does not store yet: canonical URL, Open Graph title/description/image,
   AEO "people also ask", semantic summary, stats sources, author credibility, reviewed by, and custom
   JSON-LD. The editor still shows them, but they are not saved.

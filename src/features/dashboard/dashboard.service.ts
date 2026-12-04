@@ -1,5 +1,7 @@
 import { listBlogs } from '@/lib/backend/blogs';
 import { listCaseStudies } from '@/lib/backend/caseStudies';
+import { listActivityLogs, parseActivity, type ActivityTarget, type ApiActivityLog } from '@/lib/backend/activityLogs';
+import { logger } from '@/lib/logger';
 
 export type ContentKind = 'blog' | 'case-study';
 
@@ -41,10 +43,15 @@ export interface DashboardData {
   draftTotal: number;
   recentlyPublished: PublishedItem[];
   activity: ActivityItem[];
+  /** The activity log could not be fetched (the rest of the dashboard still loads). */
+  activityUnavailable: boolean;
 }
 
 const DRAFT_LIMIT = 6;
 const PUBLISHED_LIMIT = 5;
+/** Entries fetched from the log; consecutive saves of one item fold into a single row. */
+const ACTIVITY_FETCH_LIMIT = 50;
+const ACTIVITY_LIMIT = 15;
 
 const isBlank = (value: string | null | undefined) => !value || value.trim() === '';
 
@@ -79,12 +86,65 @@ function getMissing(input: {
 const authorName = (author: unknown) =>
   author && typeof author === 'object' ? ((author as { name?: string }).name ?? null) : null;
 
+const TARGET: Record<ActivityTarget, { entity: string; editPath: string | null }> = {
+  blog: { entity: 'blog post', editPath: '/blogs' },
+  'case-study': { entity: 'case study', editPath: '/case-studies' },
+  category: { entity: 'category', editPath: null },
+  tag: { entity: 'tag', editPath: null },
+};
+
 /**
- * Built from the backend's blog and case-study lists. The API has no activity-log endpoint yet,
- * so the activity feed is empty.
+ * Log entries → feed rows. Links go to the edit page only while the item still exists, and runs of
+ * the same person saving the same item (autosave) fold into one row with a count.
  */
+function toActivityItems(logs: ApiActivityLog[], existingIds: Set<string>): ActivityItem[] {
+  const items: ActivityItem[] = [];
+  let lastKey: string | null = null;
+
+  for (const log of logs) {
+    const parsed = parseActivity(log);
+    const key = `${log.user.id}|${log.action}|${parsed.entityId ?? parsed.title ?? log.details}`;
+    if (key === lastKey) {
+      items[items.length - 1].repeat += 1;
+      continue;
+    }
+    lastKey = key;
+
+    const target = parsed.target ? TARGET[parsed.target] : null;
+    const href =
+      target?.editPath && parsed.entityId && parsed.verb !== 'deleted' && existingIds.has(parsed.entityId)
+        ? `${target.editPath}/${parsed.entityId}/edit`
+        : null;
+    // An action this CMS does not know yet: show the backend's own wording.
+    const fallbackVerb = log.details ? log.details.charAt(0).toLowerCase() + log.details.slice(1) : 'made a change';
+
+    items.push({
+      id: log.id,
+      userName: log.user.name || 'Someone',
+      verb: parsed.verb ?? fallbackVerb,
+      entity: parsed.verb ? (target?.entity ?? null) : null,
+      title: parsed.verb ? parsed.title : null,
+      href,
+      createdAt: new Date(log.createdAt),
+      repeat: 1,
+    });
+  }
+
+  return items.slice(0, ACTIVITY_LIMIT);
+}
+
+async function fetchActivity(): Promise<ApiActivityLog[] | null> {
+  try {
+    return (await listActivityLogs({ page: 1, limit: ACTIVITY_FETCH_LIMIT })).items;
+  } catch (error) {
+    logger.warn('Dashboard: activity log could not be loaded', error);
+    return null;
+  }
+}
+
+/** Built from the backend's blog and case-study lists and its activity log. */
 export async function getDashboardData(): Promise<DashboardData> {
-  const [blogs, caseStudies] = await Promise.all([listBlogs(), listCaseStudies()]);
+  const [blogs, caseStudies, activityLogs] = await Promise.all([listBlogs(), listCaseStudies(), fetchActivity()]);
   const blogCount = (status: string) => blogs.filter((b) => b.status === status).length;
 
   const draftBlogs = blogs.filter((b) => b.status === 'DRAFT');
@@ -154,6 +214,9 @@ export async function getDashboardData(): Promise<DashboardData> {
     drafts,
     draftTotal: draftBlogs.length + draftCaseStudies.length,
     recentlyPublished,
-    activity: [],
+    activity: activityLogs
+      ? toActivityItems(activityLogs, new Set([...blogs.map((b) => b.id), ...caseStudies.map((c) => c.id)]))
+      : [],
+    activityUnavailable: activityLogs === null,
   };
 }

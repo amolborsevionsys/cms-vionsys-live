@@ -76,7 +76,7 @@ export function DashboardView({ data, userName }: DashboardViewProps) {
           <DraftQueue drafts={data.drafts} total={data.draftTotal} now={now} />
           <RecentlyPublished items={data.recentlyPublished} />
         </div>
-        <ActivityFeed items={data.activity} now={now} />
+        <ActivityFeed items={data.activity} unavailable={data.activityUnavailable} now={now} />
       </div>
     </div>
   );
@@ -355,11 +355,13 @@ function initials(name: string) {
     .join('');
 }
 
-function ActivityFeed({ items, now }: { items: ActivityItem[]; now: Date }) {
+function ActivityFeed({ items, unavailable, now }: { items: ActivityItem[]; unavailable: boolean; now: Date }) {
   return (
     <Panel title="Recent activity">
-      {items.length === 0 ? (
-        <EmptyState>Changes to blog posts and case studies appear here.</EmptyState>
+      {unavailable ? (
+        <EmptyState>Recent activity could not be loaded. Refresh the page to try again.</EmptyState>
+      ) : items.length === 0 ? (
+        <EmptyState>Changes to blog posts, case studies, categories and tags appear here.</EmptyState>
       ) : (
         <ul className="space-y-3 px-5 py-3">
           {items.map((item) => (
