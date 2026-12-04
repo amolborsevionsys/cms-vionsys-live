@@ -74,38 +74,64 @@ input:focus, select:focus, textarea:focus {
   background: #94a3b8;
 }
 
-/* Editor.js Block Overrides */
-.editorjs-wrapper .codex-editor {
-  font-size: 1.075rem; /* was 0.95rem (~15.2px), now 17.2px (+2px) */
-}
-
-.editorjs-wrapper .ce-paragraph {
+/* Rich-text editor (RichTextEditor, Tiptap). Same type sizes as the previous editor. */
+.cms-rte {
+  font-size: 1.075rem;
   line-height: 1.7;
   color: #334155; /* slate-700 */
-  margin-bottom: 1.25rem;
 }
-
-.editorjs-wrapper .ce-header {
-  font-weight: 500 !important; /* limited to 500 (medium) */
+.cms-rte > * + * { margin-top: 1rem; }
+.cms-rte p { margin: 0; }
+.cms-rte > p + p { margin-top: 1.25rem; }
+.cms-rte h1, .cms-rte h2, .cms-rte h3, .cms-rte h4, .cms-rte h5, .cms-rte h6 {
+  font-weight: 500;
   color: #0f172a; /* slate-900 */
-  margin-top: 2rem;
-  margin-bottom: 0.75rem;
   letter-spacing: -0.025em;
+  line-height: 1.3;
+  margin-top: 2rem;
+  margin-bottom: 0.25rem;
 }
-
-.editorjs-wrapper h2.ce-header { font-size: 1.75rem; } /* was 1.625rem (~26px), now 28px (+2px) */
-.editorjs-wrapper h3.ce-header { font-size: 1.5rem; } /* was 1.375rem (~22px), now 24px (+2px) */
-.editorjs-wrapper h4.ce-header { font-size: 1.275rem; } /* was 1.15rem (~18.4px), now 20.4px (+2px) */
-
-.editorjs-wrapper ul.ce-block {
-  list-style-type: disc !important;
-  padding-left: 1.5rem !important;
+.cms-rte > :first-child { margin-top: 0; }
+.cms-rte h1 { font-size: 2rem; }
+.cms-rte h2 { font-size: 1.75rem; }
+.cms-rte h3 { font-size: 1.5rem; }
+.cms-rte h4 { font-size: 1.275rem; }
+.cms-rte h5, .cms-rte h6 { font-size: 1.1rem; }
+.cms-rte ul { list-style: disc; padding-left: 1.5rem; }
+.cms-rte ol { list-style: decimal; padding-left: 1.5rem; }
+.cms-rte li + li, .cms-rte li > ul, .cms-rte li > ol { margin-top: 0.25rem; }
+.cms-rte ul[data-type="taskList"] { list-style: none; padding-left: 0.25rem; }
+.cms-rte ul[data-type="taskList"] li { display: flex; align-items: flex-start; gap: 0.5rem; }
+.cms-rte ul[data-type="taskList"] li > label { margin-top: 0.3rem; user-select: none; }
+.cms-rte ul[data-type="taskList"] li > div { flex: 1; min-width: 0; }
+.cms-rte ul[data-type="taskList"] input[type="checkbox"] { width: 1rem; height: 1rem; cursor: pointer; accent-color: var(--color-brand-500); }
+.cms-rte blockquote { border-left: 4px solid #6366f1; background: #f8fafc; padding: 0.75rem 1rem; font-style: italic; color: #334155; }
+.cms-rte pre { background: #0f172a; color: #f1f5f9; border-radius: 0.5rem; padding: 0.875rem 1rem; font-size: 0.8rem; overflow-x: auto; }
+.cms-rte pre code { background: none; padding: 0; color: inherit; }
+.cms-rte code { background: #f1f5f9; border-radius: 0.25rem; padding: 0.1rem 0.3rem; font-size: 0.875em; }
+.cms-rte a { color: var(--color-brand-600); text-decoration: underline; text-underline-offset: 2px; cursor: text; }
+.cms-rte hr { border: 0; border-top: 1px solid #e2e8f0; margin: 1.5rem 0; }
+.cms-rte hr.ProseMirror-selectednode { border-top-color: var(--color-brand-500); }
+.cms-rte table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 0.925rem; }
+.cms-rte th, .cms-rte td { border: 1px solid #e2e8f0; padding: 0.4rem 0.6rem; vertical-align: top; position: relative; }
+.cms-rte th { background: #f8fafc; font-weight: 600; text-align: left; color: #334155; }
+.cms-rte .selectedCell::after { content: ""; position: absolute; inset: 0; background: rgb(37 99 235 / 0.1); pointer-events: none; }
+.cms-rte .tableWrapper { overflow-x: auto; }
+.cms-rte .cms-rte-figure { text-align: center; }
+.cms-rte .cms-rte-figure.is-selected img,
+.cms-rte .cms-rte-raw.is-selected > div,
+.cms-rte .cms-rte-legacy.ProseMirror-selectednode { outline: 2px solid var(--color-brand-500); outline-offset: 2px; }
+.cms-rte .cms-rte-legacy { border: 1px dashed #cbd5e1; border-radius: 0.5rem; background: #f8fafc; padding: 0.5rem 0.75rem; font-size: 0.75rem; color: #64748b; }
+/* Placeholder (Tiptap Placeholder extension) */
+.cms-rte .is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  color: #94a3b8;
+  pointer-events: none;
 }
-
-.editorjs-wrapper ol.ce-block {
-  list-style-type: decimal !important;
-  padding-left: 1.5rem !important;
-}
+/* Selected text stays visible while the floating bar has focus */
+.cms-rte ::selection { background: rgb(37 99 235 / 0.18); }
 
 /* Reduced Motion preferences */
 @media (prefers-reduced-motion: reduce) {
@@ -136,4 +162,96 @@ input:focus, select:focus, textarea:focus {
 }
 .cms-logo-flip {
   animation: cms-logo-flip 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
+
+/* Case-study canvas (CaseStudyBuilder): visible resize handles, a brand-coloured drop placeholder and a lifted
+   block while it is dragged. Selectors are one class heavier than react-grid-layout's so they win in any order. */
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle {
+  z-index: 20;
+  margin: 0;
+  padding: 0;
+  background-image: none;
+  transform: none;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.cs-canvas .react-grid-item:hover > .react-resizable-handle.react-resizable-handle,
+.cs-canvas .react-grid-item.resizing > .react-resizable-handle.react-resizable-handle,
+.cs-canvas .react-grid-item:has([aria-pressed="true"]) > .react-resizable-handle.react-resizable-handle {
+  opacity: 1;
+}
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle::after {
+  content: "";
+  position: absolute;
+  inset: auto;
+  width: auto;
+  height: auto;
+  border: 0;
+  border-radius: 9999px;
+  background: var(--color-brand-500);
+  box-shadow: 0 0 0 2px #fff;
+}
+/* Side edges: the whole edge is the handle, with a pill in the middle */
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-e,
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-w {
+  top: 0;
+  bottom: 0;
+  width: 12px;
+  height: auto;
+  cursor: ew-resize;
+}
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-e { right: -6px; left: auto; }
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-w { left: -6px; right: auto; }
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-e::after,
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-w::after {
+  top: 50%;
+  left: 4px;
+  width: 4px;
+  height: 32px;
+  margin-top: -16px;
+}
+/* Bottom edge */
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-s {
+  left: 0;
+  right: 0;
+  bottom: -6px;
+  width: auto;
+  height: 12px;
+  cursor: ns-resize;
+}
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-s::after {
+  left: 50%;
+  top: 4px;
+  width: 32px;
+  height: 4px;
+  margin-left: -16px;
+}
+/* Bottom corners */
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-se,
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-sw {
+  z-index: 21;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+}
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-se { right: -7px; left: auto; cursor: nwse-resize; }
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-sw { left: -7px; right: auto; cursor: nesw-resize; }
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-se::after,
+.cs-canvas .react-grid-item > .react-resizable-handle.react-resizable-handle-sw::after {
+  top: 3px;
+  left: 3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.cs-canvas .react-grid-item.react-grid-placeholder {
+  border-radius: 0.5rem;
+  background: var(--color-brand-500);
+  opacity: 0.14;
+}
+.cs-canvas .react-grid-item.react-draggable-dragging {
+  z-index: 30;
+}
+.cs-canvas .react-grid-item.react-draggable-dragging > * {
+  box-shadow: 0 16px 32px -12px rgb(15 23 42 / 0.35);
 }

@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactGridLayout, { useContainerWidth, verticalCompactor, type EventCallback, type Layout, type LayoutItem } from 'react-grid-layout';
+import { createScaledStrategy } from 'react-grid-layout/core';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
 import {
@@ -11,13 +12,16 @@ import {
   ArrowUp,
   Copy,
   GripVertical,
-  Maximize2,
+  Keyboard,
   Minus,
   Plus,
   Redo2,
+  Shrink,
   Trash2,
   Undo2,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { isBoundBlock, type Block, type BlockType, type RowStyle, type TemplateId } from '@/features/case-studies/layout/layout.types';
 import { TEMPLATES, createBlock } from '@/features/case-studies/layout/layout.utils';
@@ -25,6 +29,7 @@ import {
   CANVAS_COLS,
   CANVAS_GAP,
   CANVAS_MIN_W,
+  CANVAS_PAGE_WIDTH,
   CANVAS_ROW_HEIGHT,
   DEFAULT_SIZE,
   addItem,
@@ -48,11 +53,21 @@ import { ImportReviewDialog } from './import/ImportReviewDialog';
 import { answerToTextBlock, type ImportSectionId } from './import/apply-import';
 import type { ImportResultPayload } from '../ai/AiPanel';
 import type { CaseStudyExtraction } from '@/features/case-studies/import/import.schema';
+import { ZOOM_STEPS, useCanvasZoom } from './useCanvasZoom';
+
+/** White space around the page inside its frame, in px (room for the block labels above the first row). */
+const FRAME_PADDING = 32;
+const FRAME_WIDTH = CANVAS_PAGE_WIDTH + 2 * FRAME_PADDING;
+/** Empty rows kept below the last block, so there is always room to drop a new one. */
+const SPARE_ROWS = 8;
+/** Space around the frame inside the scrolling area, in px. */
+const VIEW_PADDING = 24;
 
 const focusRing =
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-500';
 const toolButton = `inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
-const smallSelect = 'w-full cursor-pointer rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700';
+const barButton = `inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`;
+const smallSelect ='w-full cursor-pointer rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700';
 
 /** Elements inside a block that must not start a drag (buttons). */
 const NO_DRAG = 'cs-no-drag';
@@ -105,7 +120,26 @@ export function CaseStudyBuilder({
   /** Block type being dragged from the toolbox (HTML drag events cannot read their data on dragover). */
   const toolDrag = useRef<BlockType | null>(null);
 
-  const { width, containerRef, mounted } = useContainerWidth();
+  /** Width of the block being resized, shown on it while the edge is pulled. */
+  const [liveWidth, setLiveWidth] = useState<{ id: string; w: number } | null>(null);
+
+  // The page is always CANVAS_PAGE_WIDTH wide (the website's content width) and is scaled to the zoom.
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLDivElement>(null);
+  const { width: available, containerRef, mounted } = useContainerWidth({ initialWidth: FRAME_WIDTH });
+  const zoomCtl = useCanvasZoom(FRAME_WIDTH, available, viewportRef, frameRef);
+  const zoom = zoomCtl.zoom;
+  const positionStrategy = useMemo(() => createScaledStrategy(zoom), [zoom]);
+  /** Unscaled height of the page frame, so the scaled frame takes the right amount of space. */
+  const [frameHeight, setFrameHeight] = useState(0);
+  useEffect(() => {
+    const el = frameRef.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setFrameHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mounted]);
+
   const usedBound = useMemo(() => canvasUsedBound(layout), [layout]);
   const selected = layout.items.find((item) => item.id === selectedId) ?? null;
 
@@ -163,8 +197,16 @@ export function CaseStudyBuilder({
   // A finished drag or resize is an edit.
   const onUserChange: EventCallback = (positions) => {
     setIsMoving(false);
+    setLiveWidth(null);
     updateLayout((prev) => applyPositions(prev, [...positions]));
   };
+  const onResize: EventCallback = (_positions, _old, item) => {
+    if (item) setLiveWidth((prev) => (prev?.id === item.i && prev.w === item.w ? prev : { id: item.i, w: item.w }));
+  };
+
+  // Keep empty rows below the last block so there is room to drop new blocks at the end.
+  const lastRow = gridLayout.reduce((max, l) => Math.max(max, l.y + l.h), 0);
+  const gridMinHeight = (lastRow + SPARE_ROWS) * (CANVAS_ROW_HEIGHT + CANVAS_GAP);
 
   const onMeasure = useCallback((id: string, px: number) => {
     const rows = rowsForHeight(px);
@@ -230,6 +272,79 @@ export function CaseStudyBuilder({
     });
   };
 
+  // --- Keyboard -----------------------------------------------------------------------------
+  // Not while typing in a field or while a dialog is open.
+  const onKey = (e: KeyboardEvent) => {
+    if (e.altKey) return;
+    if (e.ctrlKey || e.metaKey) {
+      if (e.key === '=' || e.key === '+') zoomCtl.zoomIn();
+      else if (e.key === '-') zoomCtl.zoomOut();
+      else if (e.key === '0') zoomCtl.setZoom(1);
+      else if (e.key.toLowerCase() === 'd' && selected && !isBoundBlock(selected.block.type))
+        updateLayout((prev) => duplicateItem(prev, selected.id));
+      else return;
+      e.preventDefault();
+      return;
+    }
+    if (e.shiftKey && e.code === 'Digit1') {
+      zoomCtl.fitWidth();
+      e.preventDefault();
+      return;
+    }
+    if (!selected) return;
+    const { x, w } = selected;
+    switch (e.key) {
+      case 'Escape':
+        setSelectedId(null);
+        break;
+      case 'Delete':
+      case 'Backspace':
+        requestDelete(selected);
+        break;
+      case 'ArrowLeft':
+        if (e.shiftKey) {
+          if (w > CANVAS_MIN_W) nudge((it) => ({ w: it.w - 1 }));
+        } else if (x > 0) nudge((it) => ({ x: it.x - 1 }));
+        break;
+      case 'ArrowRight':
+        if (x + w < CANVAS_COLS) nudge((it) => (e.shiftKey ? { w: it.w + 1 } : { x: it.x + 1 }));
+        break;
+      case 'ArrowUp':
+        moveInOrder(-1);
+        break;
+      case 'ArrowDown':
+        moveInOrder(1);
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+  };
+  const keyHandler = useRef(onKey);
+  useLayoutEffect(() => {
+    keyHandler.current = onKey;
+  });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"], [aria-modal="true"]')) return;
+      keyHandler.current(e);
+    };
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
+
+  /** A click on the empty page (not on a block) clears the selection. */
+  const onPageClick = (e: React.MouseEvent) => {
+    const target = e.target as HTMLElement;
+    if (target === e.currentTarget || target.dataset.canvasBackground !== undefined || target.classList.contains('react-grid-layout'))
+      setSelectedId(null);
+  };
+
+  const zoomPercent = Math.round(zoom * 100);
+  const zoomOptions = [...new Set([...ZOOM_STEPS.map((s) => Math.round(s * 100)), zoomPercent])].sort((a, b) => a - b);
+
   return (
     <div className="flex min-w-0 flex-1 overflow-hidden">
       <Toolbox
@@ -257,100 +372,156 @@ export function CaseStudyBuilder({
         }}
       />
 
-      <div className="min-w-0 flex-1 overflow-y-auto bg-slate-100/60 px-6 py-6 pb-24">
-        <div className="mx-auto w-full max-w-6xl space-y-4">
-          {header}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* Canvas toolbar: stays in place while the page scrolls */}
+        <div className="flex shrink-0 items-center gap-2 border-b border-slate-200 bg-white px-3 py-1.5">
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={history.onUndo}
+              disabled={!history.canUndo}
+              title="Undo (Ctrl+Z)"
+              aria-keyshortcuts="Control+Z Meta+Z"
+              className={barButton}
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden />
+              Undo
+            </button>
+            <button
+              type="button"
+              onClick={history.onRedo}
+              disabled={!history.canRedo}
+              title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
+              aria-keyshortcuts="Control+Shift+Z Control+Y Meta+Shift+Z"
+              className={barButton}
+            >
+              <Redo2 className="h-3.5 w-3.5" aria-hidden />
+              Redo
+            </button>
+          </div>
+          <span aria-hidden className="h-5 w-px bg-slate-200" />
+          <p className="min-w-0 flex-1 truncate text-[12px] text-slate-500">
+            Drag a block to move it, pull its edges to resize. Ctrl + scroll to zoom.
+          </p>
+          <ShortcutsHelp />
+          <div role="group" aria-label="Zoom" className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-white p-0.5">
+            <button
+              type="button"
+              aria-label="Zoom out"
+              title="Zoom out (Ctrl+−)"
+              onClick={zoomCtl.zoomOut}
+              disabled={zoom <= ZOOM_STEPS[0]}
+              className={toolButton}
+            >
+              <ZoomOut className="h-4 w-4" aria-hidden />
+            </button>
+            <select
+              aria-label="Zoom level"
+              value={zoomCtl.isFit ? 'fit' : String(zoomPercent)}
+              onChange={(e) => (e.target.value === 'fit' ? zoomCtl.fitWidth() : zoomCtl.setZoom(Number(e.target.value) / 100))}
+              className={`cursor-pointer rounded px-1 py-1 text-xs tabular-nums text-slate-700 hover:bg-slate-100 ${focusRing}`}
+            >
+              <option value="fit">{zoomCtl.isFit ? `Fit width (${zoomPercent}%)` : 'Fit width'}</option>
+              {zoomOptions.map((p) => (
+                <option key={p} value={String(p)}>
+                  {p}%
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              aria-label="Zoom in"
+              title="Zoom in (Ctrl+=)"
+              onClick={zoomCtl.zoomIn}
+              disabled={zoom >= ZOOM_STEPS[ZOOM_STEPS.length - 1]}
+              className={toolButton}
+            >
+              <ZoomIn className="h-4 w-4" aria-hidden />
+            </button>
+          </div>
+        </div>
 
-          <div className="flex items-center gap-3">
-            <p className="flex-1 text-[12px] text-slate-500">
-              Drag blocks anywhere on the page and pull their edges to resize. They snap to a 12-column grid; on
-              phones they stack from top to bottom.
-            </p>
-            <div className="flex shrink-0 gap-1">
-              <button
-                type="button"
-                onClick={history.onUndo}
-                disabled={!history.canUndo}
-                title="Undo (Ctrl+Z)"
-                aria-keyshortcuts="Control+Z Meta+Z"
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
+        <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto bg-slate-100/60" style={{ padding: VIEW_PADDING }}>
+          {header && <div className="mx-auto mb-4 w-full max-w-6xl space-y-4">{header}</div>}
+
+          {/* Measures the room for the page; the page itself is scaled to the zoom */}
+          <div ref={containerRef} className="w-full">
+            <div className="mx-auto" style={{ width: FRAME_WIDTH * zoom, height: frameHeight ? frameHeight * zoom : undefined }}>
+              <div
+                ref={frameRef}
+                onClick={onPageClick}
+                className="cs-canvas relative origin-top-left rounded-xl bg-white shadow-sm ring-1 ring-slate-200"
+                style={{ width: FRAME_WIDTH, padding: FRAME_PADDING, transform: `scale(${zoom})` }}
               >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden />
-                Undo
-              </button>
-              <button
-                type="button"
-                onClick={history.onRedo}
-                disabled={!history.canRedo}
-                title="Redo (Ctrl+Shift+Z or Ctrl+Y)"
-                aria-keyshortcuts="Control+Shift+Z Control+Y Meta+Shift+Z"
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
-              >
-                <Redo2 className="h-3.5 w-3.5" aria-hidden />
-                Redo
-              </button>
+                <div className="relative" data-canvas-background="">
+                  {/* Column guides: faint always, stronger while something moves */}
+                  <div aria-hidden className="pointer-events-none absolute inset-0 grid grid-cols-12" style={{ columnGap: CANVAS_GAP }}>
+                    {Array.from({ length: CANVAS_COLS }, (_, i) => (
+                      <div key={i} className={`transition-colors ${isMoving ? 'bg-brand-50' : 'bg-slate-50'}`} />
+                    ))}
+                  </div>
+
+                  {mounted && (
+                    <ReactGridLayout
+                      className="select-none"
+                      style={{ minHeight: gridMinHeight }}
+                      width={CANVAS_PAGE_WIDTH}
+                      layout={gridLayout}
+                      gridConfig={{ cols: CANVAS_COLS, rowHeight: CANVAS_ROW_HEIGHT, margin: [CANVAS_GAP, CANVAS_GAP], containerPadding: [0, 0] }}
+                      dragConfig={{ enabled: true, cancel: `.${NO_DRAG}`, enableUserSelectHack: false }}
+                      resizeConfig={{ enabled: true, handles: ['e', 'w', 's', 'se', 'sw'], enableUserSelectHack: false }}
+                      dropConfig={{
+                        enabled: true,
+                        defaultItem: { w: 12, h: 4 },
+                        onDragOver: (e) => {
+                          const type = toolDrag.current;
+                          if (!type || !canAdd(type)) return false;
+                          // react-grid-layout picks the drop cell from on-screen distances, which are scaled
+                          // by the zoom; these offsets turn them back into page distances.
+                          const rect = (e.target as Element | null)?.closest?.('.react-grid-layout')?.getBoundingClientRect();
+                          if (!rect || zoom === 1) return DEFAULT_SIZE[type];
+                          const k = 1 / zoom - 1;
+                          return { ...DEFAULT_SIZE[type], dragOffsetX: (e.clientX - rect.left) * k, dragOffsetY: (e.clientY - rect.top) * k };
+                        },
+                      }}
+                      positionStrategy={positionStrategy}
+                      compactor={verticalCompactor}
+                      onLayoutChange={onLayoutChange}
+                      onDragStart={() => setIsMoving(true)}
+                      onResizeStart={() => setIsMoving(true)}
+                      onResize={onResize}
+                      onDragStop={onUserChange}
+                      onResizeStop={onUserChange}
+                      onDrop={onDrop}
+                    >
+                      {layout.items.map((item) => (
+                        <div key={item.id} id={`block-${item.id}`}>
+                          <CanvasBlock
+                            item={item}
+                            preview={preview}
+                            isSelected={selectedId === item.id}
+                            liveWidth={liveWidth?.id === item.id ? liveWidth.w : null}
+                            onSelect={() => setSelectedId(item.id)}
+                            onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
+                            onRemove={() => requestDelete(item)}
+                            onMeasure={onMeasure}
+                          />
+                        </div>
+                      ))}
+                    </ReactGridLayout>
+                  )}
+
+                  {layout.items.length === 0 && (
+                    <p className="pointer-events-none absolute inset-x-0 top-16 px-6 text-center text-sm text-slate-500">
+                      The page is empty. Drag a block here from the toolbox, or click one to add it.
+                    </p>
+                  )}
+                </div>
+              </div>
             </div>
           </div>
 
-          <div ref={containerRef} className="relative min-h-40 rounded-xl border border-slate-200 bg-white p-0">
-            {/* Column guides while something is moving */}
-            {isMoving && (
-              <div aria-hidden className="pointer-events-none absolute inset-0 grid grid-cols-12" style={{ columnGap: CANVAS_GAP }}>
-                {Array.from({ length: CANVAS_COLS }, (_, i) => (
-                  <div key={i} className="bg-brand-50/70" />
-                ))}
-              </div>
-            )}
-
-            {mounted && (
-              <ReactGridLayout
-                className="select-none"
-                width={width}
-                layout={gridLayout}
-                gridConfig={{ cols: CANVAS_COLS, rowHeight: CANVAS_ROW_HEIGHT, margin: [CANVAS_GAP, CANVAS_GAP], containerPadding: [0, 0] }}
-                dragConfig={{ enabled: true, cancel: `.${NO_DRAG}`, enableUserSelectHack: false }}
-                resizeConfig={{ enabled: true, handles: ['e', 'w', 's', 'se', 'sw'], enableUserSelectHack: false }}
-                dropConfig={{
-                  enabled: true,
-                  defaultItem: { w: 12, h: 4 },
-                  onDragOver: () => {
-                    const type = toolDrag.current;
-                    if (!type || !canAdd(type)) return false;
-                    return DEFAULT_SIZE[type];
-                  },
-                }}
-                compactor={verticalCompactor}
-                onLayoutChange={onLayoutChange}
-                onDragStart={() => setIsMoving(true)}
-                onResizeStart={() => setIsMoving(true)}
-                onDragStop={onUserChange}
-                onResizeStop={onUserChange}
-                onDrop={onDrop}
-              >
-                {layout.items.map((item) => (
-                  <div key={item.id} id={`block-${item.id}`}>
-                    <CanvasBlock
-                      item={item}
-                      preview={preview}
-                      isSelected={selectedId === item.id}
-                      onSelect={() => setSelectedId(item.id)}
-                      onDuplicate={() => updateLayout((prev) => duplicateItem(prev, item.id))}
-                      onRemove={() => requestDelete(item)}
-                      onMeasure={onMeasure}
-                    />
-                  </div>
-                ))}
-              </ReactGridLayout>
-            )}
-
-            {layout.items.length === 0 && (
-              <p className="flex min-h-40 items-center justify-center px-6 text-center text-xs text-slate-500">
-                The page is empty. Drag a block here from the toolbox, or click one to add it.
-              </p>
-            )}
-          </div>
-
-          {footer}
+          {footer && <div className="mx-auto mt-4 w-full max-w-6xl">{footer}</div>}
         </div>
       </div>
 
@@ -418,12 +589,65 @@ export function CaseStudyBuilder({
   );
 }
 
+// --- Keyboard shortcuts -------------------------------------------------------------------------
+
+const SHORTCUTS: [keys: string, action: string][] = [
+  ['Ctrl + Z', 'Undo'],
+  ['Ctrl + Y', 'Redo (or Ctrl + Shift + Z)'],
+  ['Ctrl + scroll', 'Zoom around the pointer'],
+  ['Ctrl + = / Ctrl + −', 'Zoom in / out'],
+  ['Ctrl + 0', 'Zoom to 100%'],
+  ['Shift + 1', 'Fit the page to the width'],
+  ['← →', 'Move the selected block one column'],
+  ['Shift + ← →', 'Make it narrower / wider'],
+  ['↑ ↓', 'Move it up / down the page'],
+  ['Ctrl + D', 'Duplicate it'],
+  ['Delete', 'Delete it'],
+  ['Esc', 'Deselect'],
+];
+
+function ShortcutsHelp() {
+  const ref = useRef<HTMLDetailsElement>(null);
+  // Close on a click anywhere else.
+  useEffect(() => {
+    const onDown = (e: PointerEvent) => {
+      const el = ref.current;
+      if (el?.open && !el.contains(e.target as Node)) el.open = false;
+    };
+    document.addEventListener('pointerdown', onDown);
+    return () => document.removeEventListener('pointerdown', onDown);
+  }, []);
+  return (
+    <details ref={ref} className="relative">
+      <summary
+        aria-label="Keyboard shortcuts"
+        title="Keyboard shortcuts"
+        className={`${toolButton} list-none [&::-webkit-details-marker]:hidden`}
+      >
+        <Keyboard className="h-4 w-4" aria-hidden />
+      </summary>
+      <div className="absolute right-0 top-9 z-30 w-80 rounded-lg border border-slate-200 bg-white p-3 shadow-lg">
+        <p className="mb-2 text-xs text-slate-900">Keyboard shortcuts</p>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-[12px]">
+          {SHORTCUTS.map(([keys, action]) => (
+            <React.Fragment key={keys}>
+              <dt className="whitespace-nowrap font-mono text-[11px] text-slate-700">{keys}</dt>
+              <dd className="text-slate-500">{action}</dd>
+            </React.Fragment>
+          ))}
+        </dl>
+      </div>
+    </details>
+  );
+}
+
 // --- Block on the canvas ------------------------------------------------------------------------
 
 function CanvasBlock({
   item,
   preview,
   isSelected,
+  liveWidth,
   onSelect,
   onDuplicate,
   onRemove,
@@ -432,6 +656,8 @@ function CanvasBlock({
   item: CanvasItem;
   preview: CaseStudyRenderData;
   isSelected: boolean;
+  /** Columns while the block is being resized, else null. */
+  liveWidth: number | null;
   onSelect: () => void;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -516,6 +742,12 @@ function CanvasBlock({
         </span>
       </div>
 
+      {liveWidth !== null && (
+        <span className="pointer-events-none absolute right-2 top-2 z-20 rounded-md bg-brand-600 px-2 py-0.5 text-xs tabular-nums text-white shadow">
+          {liveWidth} / {CANVAS_COLS} columns
+        </span>
+      )}
+
       <div className={`h-full overflow-hidden rounded-lg ${rowContainerClass(item.style)}`}>
         <div ref={contentRef} className="pointer-events-none">
           {empty ? (
@@ -539,7 +771,15 @@ const BACKGROUND_OPTIONS: { value: RowStyle['background']; label: string }[] = [
   { value: 'muted', label: 'Light grey' },
   { value: 'brand', label: 'Light blue' },
 ];
-const PADDING_OPTIONS: { value: RowStyle['padding']; label: string }[] = [
+const WIDTH_PRESETS: { w: number; label: string; name: string }[] = [
+  { w: 12, label: 'Full', name: 'Full width' },
+  { w: 9, label: '3/4', name: 'Three quarters' },
+  { w: 8, label: '2/3', name: 'Two thirds' },
+  { w: 6, label: '1/2', name: 'Half' },
+  { w: 4, label: '1/3', name: 'One third' },
+  { w: 3, label: '1/4', name: 'One quarter' },
+];
+const PADDING_OPTIONS:{ value: RowStyle['padding']; label: string }[] = [
   { value: 'none', label: 'No spacing' },
   { value: 'sm', label: 'Small spacing' },
   { value: 'md', label: 'Medium spacing' },
@@ -595,11 +835,42 @@ function Inspector({
         </section>
 
         <section className="space-y-2">
-          <h3 className="text-xs text-slate-900">Position and size</h3>
+          <h3 className="text-xs text-slate-900">Width</h3>
+          <div role="group" aria-label="Width" className="grid grid-cols-6 gap-1">
+            {WIDTH_PRESETS.map((p) => (
+              <button
+                key={p.w}
+                type="button"
+                aria-pressed={item.w === p.w}
+                title={`${p.name}: ${p.w} of ${CANVAS_COLS} columns`}
+                onClick={() => onNudge((it) => ({ w: p.w, x: Math.min(it.x, CANVAS_COLS - p.w) }))}
+                className={`flex cursor-pointer flex-col items-center gap-1 rounded-md border px-1 py-1.5 text-[11px] ${focusRing} ${
+                  item.w === p.w ? 'border-brand-500 bg-brand-50 text-brand-700' : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <span aria-hidden className="flex h-2 w-full overflow-hidden rounded-sm bg-slate-200">
+                  <span className={item.w === p.w ? 'bg-brand-500' : 'bg-slate-400'} style={{ width: `${(p.w / CANVAS_COLS) * 100}%` }} />
+                </span>
+                {p.label}
+              </button>
+            ))}
+          </div>
           <p className="text-[12px] text-slate-500">
-            {item.w} of {CANVAS_COLS} columns wide, starting at column {item.x + 1}. Drag the block or its edges on the
-            page, or use these buttons.
+            {item.w} of {CANVAS_COLS} columns, from column {item.x + 1}. Or pull the block&apos;s side edges on the page.
           </p>
+          <div className="grid grid-cols-2 gap-2">
+            <NudgeButton label="Narrower" icon={Minus} disabled={item.w <= CANVAS_MIN_W} onClick={() => onNudge((it) => ({ w: it.w - 1 }))} />
+            <NudgeButton
+              label="Wider"
+              icon={Plus}
+              disabled={item.x + item.w >= CANVAS_COLS}
+              onClick={() => onNudge((it) => ({ w: it.w + 1 }))}
+            />
+          </div>
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-xs text-slate-900">Position</h3>
           <div className="grid grid-cols-2 gap-2">
             <NudgeButton label="Move up" icon={ArrowUp} onClick={() => onMoveInOrder(-1)} />
             <NudgeButton label="Move down" icon={ArrowDown} onClick={() => onMoveInOrder(1)} />
@@ -610,25 +881,17 @@ function Inspector({
               disabled={item.x + item.w >= CANVAS_COLS}
               onClick={() => onNudge((it) => ({ x: it.x + 1 }))}
             />
-            <NudgeButton label="Narrower" icon={Minus} disabled={item.w <= CANVAS_MIN_W} onClick={() => onNudge((it) => ({ w: it.w - 1 }))} />
-            <NudgeButton
-              label="Wider"
-              icon={Plus}
-              disabled={item.x + item.w >= CANVAS_COLS}
-              onClick={() => onNudge((it) => ({ w: it.w + 1 }))}
-            />
+          </div>
+        </section>
+
+        <section className="space-y-2">
+          <h3 className="text-xs text-slate-900">Height</h3>
+          <p className="text-[12px] text-slate-500">Blocks are always tall enough for their content. Add space below it, or fit it again.</p>
+          <div className="grid grid-cols-3 gap-2">
             <NudgeButton label="Shorter" icon={Minus} disabled={item.h <= minH} onClick={() => onNudge((it) => ({ h: Math.max(minH, it.h - 1) }))} />
             <NudgeButton label="Taller" icon={Plus} onClick={() => onNudge((it) => ({ h: it.h + 1 }))} />
+            <NudgeButton label="Fit" icon={Shrink} disabled={item.h <= minH} onClick={() => onNudge(() => ({ h: minH }))} />
           </div>
-          <button
-            type="button"
-            onClick={() => onNudge(() => ({ x: 0, w: CANVAS_COLS }))}
-            disabled={item.x === 0 && item.w === CANVAS_COLS}
-            className={`inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-slate-200 px-2 py-1.5 text-xs text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 ${focusRing}`}
-          >
-            <Maximize2 className="h-3.5 w-3.5" aria-hidden />
-            Full width
-          </button>
         </section>
 
         <section className="space-y-2">

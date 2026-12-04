@@ -93,10 +93,14 @@ export function editorJsToHtml(data: any): string {
         }
           
         case 'code': {
-          const code = block.data.code || '';
+          // Plain text: escape it so code containing < or & shows as written.
+          const code = String(block.data.code || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
           return `<pre class="rounded-lg bg-slate-900 text-slate-100 p-4 font-mono text-xs my-6 overflow-x-auto"><code>${code}</code></pre>`;
         }
           
+        case 'delimiter':
+          return '<hr class="my-8 border-slate-200" />';
+
         case 'raw':
           // Raw HTML injected directly (used for our custom blocks like FAQ, CTA, NDA box, etc.)
           return block.data.html || '';

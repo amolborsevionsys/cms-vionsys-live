@@ -34,6 +34,11 @@ export const CANVAS_ROW_HEIGHT = 24;
 /** Space between blocks, horizontally and vertically, in px. */
 export const CANVAS_GAP = 16;
 export const CANVAS_MIN_W = 2;
+/**
+ * Width of the page in the editor at 100% zoom, in px: the website's case-study content width
+ * (80rem container minus 2rem gutters each side), so the editor shows the real proportions.
+ */
+export const CANVAS_PAGE_WIDTH = 1216;
 export const CANVAS_MAX_ITEMS = 300;
 
 export interface CanvasItem {
