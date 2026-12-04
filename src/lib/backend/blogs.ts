@@ -1,5 +1,17 @@
 import { BackendError, backendFetch, backendFetchAll } from './client';
 import { categoryName } from './categories';
+import {
+  aeoGeoToApi,
+  aeoGeoToEditor,
+  schemaToApi,
+  schemaToEditor,
+  seoToApi,
+  seoToEditor,
+  type ApiAeoGeo,
+  type ApiSchemaSettings,
+  type ApiSeo,
+  type EditorSchema,
+} from './metadata';
 
 /**
  * Blog posts from the backend API (/blogs), mapped to the shapes the CMS UI was built on.
@@ -36,37 +48,12 @@ export interface ApiBlog {
   serviceIds: string[];
   caseStudyIds: string[];
   contentBriefUrl: string | null;
-  seo?: {
-    title?: string;
-    description?: string;
-    focusKeyword?: string;
-    secondaryKeywords?: string[];
-    index?: boolean;
-    follow?: boolean;
-    twitterCardType?: string;
-  };
-  aeoGeo?: { directAnswerPrompt?: string; snippetCandidate?: string; keyTakeaways?: string[]; allowAiCrawler?: boolean };
-  schemaSettings?: { type?: string };
+  seo?: ApiSeo;
+  aeoGeo?: ApiAeoGeo;
+  schemaSettings?: ApiSchemaSettings;
   createdAt: string;
   updatedAt: string;
 }
-
-/**
- * Editor fields the API does not store yet. They are dropped on save; listed here so the gap is
- * visible in one place (see the backend gap list in the CMS README).
- */
-export const UNSUPPORTED_BLOG_FIELDS = [
-  'seo.canonicalUrl',
-  'seo.ogTitle',
-  'seo.ogDescription',
-  'seo.ogImage',
-  'aeoGeo.peopleAlsoAsk',
-  'aeoGeo.semanticSummary',
-  'aeoGeo.statsSources',
-  'aeoGeo.authorCredibility',
-  'aeoGeo.reviewedBy',
-  'schema.customSchemaJson',
-] as const;
 
 const authorName = (author: ApiBlog['author']) => (author && typeof author === 'object' ? author.name ?? null : null);
 
@@ -149,22 +136,9 @@ export function toEditorData(blog: ApiBlog) {
     ...blog,
     author: blog.author && typeof blog.author === 'object' ? { id: blog.author.id, name: blog.author.name, role: blog.author.role } : null,
     category: blog.categoryId ? { id: blog.categoryId, name: categoryName(blog.categoryId) } : null,
-    seo: {
-      title: blog.seo?.title ?? '',
-      description: blog.seo?.description ?? '',
-      focusKeyword: blog.seo?.focusKeyword ?? '',
-      secondaryKeywords: blog.seo?.secondaryKeywords ?? [],
-      index: blog.seo?.index !== false,
-      follow: blog.seo?.follow !== false,
-      twitterCardType: blog.seo?.twitterCardType ?? 'summary_large_image',
-    },
-    aeoGeo: {
-      directAnswerPrompt: blog.aeoGeo?.directAnswerPrompt ?? '',
-      snippetCandidate: blog.aeoGeo?.snippetCandidate ?? '',
-      keyTakeaways: blog.aeoGeo?.keyTakeaways ?? [],
-      allowAiCrawler: blog.aeoGeo?.allowAiCrawler !== false,
-    },
-    schema: { type: blog.schemaSettings?.type ?? 'BlogPosting', customSchemaJson: null },
+    seo: seoToEditor(blog.seo),
+    aeoGeo: aeoGeoToEditor(blog.aeoGeo),
+    schema: schemaToEditor(blog.schemaSettings, 'BlogPosting'),
     versions: [],
   };
 }
@@ -206,19 +180,17 @@ export interface EditorSaveBody {
   serviceIds?: string[];
   caseStudyIds?: string[];
   contentBriefUrl?: string | null;
-  seo?: Partial<NonNullable<ApiBlog['seo']>>;
-  aeoGeo?: Partial<NonNullable<ApiBlog['aeoGeo']>>;
-  schema?: { type?: string };
+  seo?: Partial<ApiSeo>;
+  aeoGeo?: Partial<ApiAeoGeo>;
+  schema?: EditorSchema;
 }
 
 const orNull = (value: string | null | undefined) => (value === undefined ? undefined : value?.trim() ? value : null);
 const definedOnly = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 
-/** The editor's save body → the API's create/update body. Fields the API does not have are left out. */
+/** The editor's save body → the API's create/update body. */
 export function toApiPayload(body: EditorSaveBody) {
-  const seo = body.seo ?? {};
-  const aeoGeo = body.aeoGeo ?? {};
   return definedOnly({
     title: body.title,
     slug: body.slug || undefined,
@@ -237,26 +209,9 @@ export function toApiPayload(body: EditorSaveBody) {
     serviceIds: body.serviceIds,
     caseStudyIds: body.caseStudyIds,
     contentBriefUrl: orNull(body.contentBriefUrl),
-    seo: body.seo
-      ? definedOnly({
-          title: seo.title,
-          description: seo.description,
-          focusKeyword: seo.focusKeyword,
-          secondaryKeywords: seo.secondaryKeywords,
-          index: seo.index,
-          follow: seo.follow,
-          twitterCardType: seo.twitterCardType,
-        })
-      : undefined,
-    aeoGeo: body.aeoGeo
-      ? definedOnly({
-          directAnswerPrompt: aeoGeo.directAnswerPrompt,
-          snippetCandidate: aeoGeo.snippetCandidate,
-          keyTakeaways: aeoGeo.keyTakeaways,
-          allowAiCrawler: aeoGeo.allowAiCrawler,
-        })
-      : undefined,
-    schemaSettings: body.schema?.type ? { type: body.schema.type } : undefined,
+    seo: seoToApi(body.seo),
+    aeoGeo: aeoGeoToApi(body.aeoGeo),
+    schemaSettings: schemaToApi(body.schema),
   });
 }
 

@@ -1,5 +1,17 @@
 import { BackendError, backendFetch, backendFetchAll } from './client';
 import { resolveCanvas } from '../../features/case-studies/layout/canvas';
+import {
+  aeoGeoToApi,
+  aeoGeoToEditor,
+  schemaToApi,
+  schemaToEditor,
+  seoToApi,
+  seoToEditor,
+  type ApiAeoGeo,
+  type ApiSchemaSettings,
+  type ApiSeo,
+  type EditorSchema,
+} from './metadata';
 
 /**
  * Case studies from the backend API (/case-studies), mapped to the shapes the CMS UI was built on
@@ -29,28 +41,6 @@ interface ApiProcessStep extends ApiSubItem {
 interface ApiFaq extends ApiSubItem {
   question: string;
   answer: string;
-}
-
-interface ApiSeo {
-  title?: string;
-  description?: string;
-  canonicalUrl?: string | null;
-  ogTitle?: string;
-  focusKeyword?: string;
-  secondaryKeywords?: string[];
-  index?: boolean;
-  follow?: boolean;
-  twitterCardType?: string;
-}
-
-interface ApiAeoGeo {
-  semanticSummary?: string;
-  authorCredibility?: string;
-  reviewedBy?: string;
-  directAnswerPrompt?: string;
-  snippetCandidate?: string;
-  keyTakeaways?: string[];
-  allowAiCrawler?: boolean;
 }
 
 export interface ApiCaseStudy {
@@ -92,21 +82,13 @@ export interface ApiCaseStudy {
   faqs: ApiFaq[];
   seo?: ApiSeo;
   aeoGeo?: ApiAeoGeo;
-  schemaSettings?: { type?: string; customSchemaJson?: Record<string, unknown> | null };
+  schemaSettings?: ApiSchemaSettings;
   /** Page canvas (features/case-studies/layout/canvas.ts); null or missing on older case studies. */
   layout?: unknown;
   templateId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
-
-/** Editor fields the API does not store yet; dropped on save (see docs/ENVIRONMENT.md). */
-export const UNSUPPORTED_CASE_STUDY_FIELDS = [
-  'seo.ogDescription',
-  'seo.ogImage',
-  'aeoGeo.peopleAlsoAsk',
-  'aeoGeo.statsSources',
-] as const;
 
 /** Sub-documents arrive with Mongo's `_id`; the UI keys list items by `id`. */
 const withIds = <T extends ApiSubItem>(items: T[] | undefined, prefix: string) =>
@@ -200,30 +182,9 @@ export function toEditorData(cs: ApiCaseStudy) {
     // Canvas layout (version 2); older rows layouts and case studies without one are converted by the editor.
     templateId: cs.templateId ?? 'classic',
     layout: cs.layout ?? null,
-    seo: {
-      title: cs.seo?.title ?? '',
-      description: cs.seo?.description ?? '',
-      focusKeyword: cs.seo?.focusKeyword ?? '',
-      secondaryKeywords: cs.seo?.secondaryKeywords ?? [],
-      canonicalUrl: cs.seo?.canonicalUrl ?? '',
-      index: cs.seo?.index !== false,
-      follow: cs.seo?.follow !== false,
-      ogTitle: cs.seo?.ogTitle ?? '',
-      twitterCardType: cs.seo?.twitterCardType ?? 'summary_large_image',
-    },
-    aeoGeo: {
-      directAnswerPrompt: cs.aeoGeo?.directAnswerPrompt ?? '',
-      snippetCandidate: cs.aeoGeo?.snippetCandidate ?? '',
-      semanticSummary: cs.aeoGeo?.semanticSummary ?? '',
-      keyTakeaways: cs.aeoGeo?.keyTakeaways ?? [],
-      authorCredibility: cs.aeoGeo?.authorCredibility ?? '',
-      reviewedBy: cs.aeoGeo?.reviewedBy ?? '',
-      allowAiCrawler: cs.aeoGeo?.allowAiCrawler !== false,
-    },
-    schema: {
-      type: cs.schemaSettings?.type ?? 'CaseStudy/WebPage',
-      customSchemaJson: cs.schemaSettings?.customSchemaJson ?? null,
-    },
+    seo: seoToEditor(cs.seo),
+    aeoGeo: aeoGeoToEditor(cs.aeoGeo),
+    schema: schemaToEditor(cs.schemaSettings, 'CaseStudy/WebPage'),
     versions: [],
   };
 }
@@ -295,7 +256,7 @@ export interface CaseStudySaveBody {
   faqs?: { question?: string; answer?: string }[];
   seo?: ApiSeo;
   aeoGeo?: ApiAeoGeo;
-  schema?: { type?: string; customSchemaJson?: Record<string, unknown> | null };
+  schema?: EditorSchema;
   /** Page canvas (features/case-studies/layout/canvas.ts). */
   layout?: unknown;
   templateId?: string;
@@ -305,10 +266,8 @@ const orNull = (value: string | null | undefined) => (value === undefined ? unde
 const definedOnly = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
 
-/** The editor's save body → the API's create/update body. Fields the API does not have are left out. */
+/** The editor's save body → the API's create/update body. */
 export function toApiPayload(body: CaseStudySaveBody) {
-  const seo = body.seo;
-  const aeoGeo = body.aeoGeo;
   return definedOnly({
     title: body.title,
     slug: body.slug || undefined,
@@ -350,33 +309,9 @@ export function toApiPayload(body: CaseStudySaveBody) {
     // Validated on the way in, so the API only ever stores a clean canvas.
     layout: body.layout === undefined ? undefined : body.layout === null ? null : resolveCanvas(body.layout),
     templateId: body.templateId,
-    seo: seo
-      ? definedOnly({
-          title: seo.title,
-          description: seo.description,
-          canonicalUrl: orNull(seo.canonicalUrl),
-          ogTitle: seo.ogTitle,
-          focusKeyword: seo.focusKeyword,
-          secondaryKeywords: seo.secondaryKeywords,
-          index: seo.index,
-          follow: seo.follow,
-          twitterCardType: seo.twitterCardType,
-        })
-      : undefined,
-    aeoGeo: aeoGeo
-      ? definedOnly({
-          semanticSummary: aeoGeo.semanticSummary,
-          authorCredibility: aeoGeo.authorCredibility,
-          reviewedBy: aeoGeo.reviewedBy,
-          directAnswerPrompt: aeoGeo.directAnswerPrompt,
-          snippetCandidate: aeoGeo.snippetCandidate,
-          keyTakeaways: aeoGeo.keyTakeaways,
-          allowAiCrawler: aeoGeo.allowAiCrawler,
-        })
-      : undefined,
-    schemaSettings: body.schema?.type
-      ? { type: body.schema.type, customSchemaJson: body.schema.customSchemaJson ?? null }
-      : undefined,
+    seo: seoToApi(body.seo),
+    aeoGeo: aeoGeoToApi(body.aeoGeo),
+    schemaSettings: schemaToApi(body.schema),
   });
 }
 
