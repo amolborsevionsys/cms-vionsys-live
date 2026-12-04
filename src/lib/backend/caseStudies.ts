@@ -128,8 +128,8 @@ export async function getCaseStudy(id: string): Promise<ApiCaseStudy> {
 
 /**
  * One row of GET /case-studies/summary: the list page's fields without the content, so the list loads
- * fast. `slug`, `industry`, `publishedAt` and `metricCount` are not in the summary yet; the list uses
- * them when present.
+ * fast. `industry`, `publishedAt` and `metricCount` are not in the summary yet; the list uses them when
+ * present.
  */
 export interface ApiCaseStudySummary {
   id: string;
@@ -137,7 +137,7 @@ export interface ApiCaseStudySummary {
   status: CaseStudyStatus;
   client: string;
   lastUpdated: string;
-  slug?: string;
+  slug: string;
   industry?: string;
   publishedAt?: string | null;
   metricCount?: number;
@@ -164,7 +164,7 @@ function summaryToListItem(summary: ApiCaseStudySummary) {
   return {
     id: summary.id,
     title: summary.title,
-    slug: summary.slug ?? null,
+    slug: summary.slug,
     clientName: summary.client,
     industry: summary.industry ?? null,
     status: summary.status,

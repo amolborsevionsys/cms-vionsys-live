@@ -14,7 +14,7 @@ import { formatDate } from '@/lib/format-date';
 export interface BlogListItem {
   id: string;
   title: string;
-  /** Missing in /blogs/summary for now; without it the row links to the CMS preview. */
+  /** Without a slug (older data) the row links to the CMS preview instead of the website. */
   slug?: string | null;
   status: string;
   publishedAt?: string | Date | null;

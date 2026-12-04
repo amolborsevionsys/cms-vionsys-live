@@ -14,7 +14,7 @@ import { formatDate } from '@/lib/format-date';
 export interface CaseStudyListItem {
   id: string;
   title: string;
-  /** Missing in /case-studies/summary for now; without it the row links to the CMS preview. */
+  /** Without a slug (older data) the row links to the CMS preview instead of the website. */
   slug?: string | null;
   clientName: string;
   /** Missing in /case-studies/summary for now (the column is hidden when no row has it). */

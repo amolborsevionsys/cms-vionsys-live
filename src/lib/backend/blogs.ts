@@ -82,7 +82,7 @@ export async function getBlog(id: string): Promise<ApiBlog> {
 
 /**
  * One row of GET /blogs/summary: the list page's fields without the post content, so the list loads
- * fast. `slug`, `publishedAt` and `author` are not in the summary yet; the list uses them when present.
+ * fast. `publishedAt` and `author` are not in the summary yet; the list uses them when present.
  */
 export interface ApiBlogSummary {
   id: string;
@@ -91,7 +91,7 @@ export interface ApiBlogSummary {
   /** Category name (null when the post has none). */
   category: string | null;
   lastUpdated: string;
-  slug?: string;
+  slug: string;
   publishedAt?: string | null;
   author?: ApiAuthor | string | null;
 }
@@ -118,7 +118,7 @@ function summaryToListItem(summary: ApiBlogSummary) {
   return {
     id: summary.id,
     title: summary.title,
-    slug: summary.slug ?? null,
+    slug: summary.slug,
     status: summary.status,
     publishedAt: summary.publishedAt ?? null,
     updatedAt: summary.lastUpdated,

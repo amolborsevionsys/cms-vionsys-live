@@ -120,3 +120,20 @@ input:focus, select:focus, textarea:focus {
   }
 }
 
+
+/* Full-screen page loader (CmsPageLoading): the logo turns over, pauses, and turns back. */
+@keyframes cms-logo-flip {
+  0%, 10% { transform: perspective(600px) rotateY(0deg); }
+  45%, 55% { transform: perspective(600px) rotateY(180deg); }
+  90%, 100% { transform: perspective(600px) rotateY(360deg); }
+}
+@keyframes cms-loader-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.cms-loader {
+  animation: cms-loader-in 150ms ease-out both;
+}
+.cms-logo-flip {
+  animation: cms-logo-flip 1.6s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+}
